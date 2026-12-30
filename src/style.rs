@@ -1,4 +1,4 @@
-//! 見た目の設定 (`~/.config/wsterm/config.toml`)。
+//! Appearance settings (`~/.config/wsterm/config.toml`).
 
 use std::fs;
 use std::io::{self, Write};
@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use eframe::egui::Color32;
 use serde::{Deserialize, Deserializer, de::Error};
 
-/// 初回に書き出すひな形。
+/// Template written on first use.
 const TEMPLATE: &str = include_str!("config.toml");
 pub const FONT_SIZE: RangeInclusive<f32> = 8.0..=32.0;
 
@@ -42,7 +42,7 @@ pub struct Colors {
     pub foreground: Color32,
     #[serde(deserialize_with = "color")]
     pub background: Color32,
-    /// 背景とサイドバーの不透明度。
+    /// Opacity of the background and the sidebar.
     pub background_opacity: f32,
     #[serde(deserialize_with = "color")]
     pub cursor: Color32,
@@ -70,7 +70,7 @@ impl Default for Layout {
     }
 }
 
-/// Catppuccin Mocha。
+/// Catppuccin Mocha.
 impl Default for Colors {
     fn default() -> Self {
         Self {
@@ -123,7 +123,7 @@ pub fn parse(text: &str) -> Result<Style, String> {
         ("layout.sidebar_width", style.layout.sidebar_width, 100.0..=600.0),
     ];
     for (name, value, range) in limits {
-        // NaN もここで弾かれる。
+        // This also rejects NaN.
         if !range.contains(&value) {
             return Err(format!("{name} は {} から {} の間にしてください: {value}", range.start(), range.end()));
         }
@@ -135,7 +135,7 @@ fn path() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join(".config/wsterm/config.toml"))
 }
 
-/// 設定ファイルの内容。なければ空 (すべて既定値)。
+/// Contents of the configuration file. Empty (all defaults) if there is none.
 pub fn read() -> io::Result<String> {
     match path().map(fs::read_to_string) {
         Some(Err(e)) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -144,7 +144,7 @@ pub fn read() -> io::Result<String> {
     }
 }
 
-/// 設定ファイルを既定のテキストエディタで開く。なければひな形から作る。
+/// Opens the configuration file in the default text editor, creating it from the template if needed.
 pub fn open_in_editor() -> io::Result<()> {
     let path = path().ok_or_else(|| io::Error::other("HOME が設定されていません"))?;
     fs::create_dir_all(path.parent().unwrap())?;
@@ -161,7 +161,7 @@ pub fn open_in_editor() -> io::Result<()> {
 mod tests {
     use super::*;
 
-    /// ひな形に書いた値が、実際の既定値とずれていないこと。
+    /// The values shown in the template must match the actual defaults.
     #[test]
     fn template_matches_defaults() {
         assert_eq!(parse(TEMPLATE).unwrap(), Style::default());

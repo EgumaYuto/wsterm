@@ -1,4 +1,4 @@
-//! Workspace / Agent の状態管理。UI にも PTY にも依存しない。
+//! Workspace and agent state. Independent of the UI and the PTY.
 
 use std::path::PathBuf;
 
@@ -8,13 +8,13 @@ pub type WsId = u64;
 #[derive(Debug, Clone, Default)]
 pub struct Tab {
     pub id: TermId,
-    /// Claude Code が動いている間だけ true。
+    /// True only while Claude Code is running.
     pub agent: bool,
-    /// ユーザーがつけた Agent 名。Agent を再起動しても残る。
+    /// Agent name set by the user. Kept when the agent restarts.
     pub agent_name: Option<String>,
-    /// プログラムが設定した端末タイトル (OSC 0/2)。
+    /// Terminal title set by the program (OSC 0/2).
     pub title: String,
-    /// 最後に確認できた作業ディレクトリ。
+    /// Last known working directory.
     pub cwd: Option<PathBuf>,
 }
 
@@ -33,7 +33,7 @@ impl Tab {
         } else if self.title.is_empty() {
             "shell"
         } else {
-            // シェルのタイトルは大抵パスなので、末尾だけを見せる。
+            // Shell titles are usually paths, so show only the last part.
             self.title.rsplit('/').find(|s| !s.is_empty()).unwrap_or(&self.title)
         }
     }
@@ -42,9 +42,9 @@ impl Tab {
 #[derive(Debug, Clone)]
 pub struct Workspace {
     pub id: WsId,
-    /// ユーザーがつけた名前。None なら auto_name を使う。
+    /// Name set by the user. If None, auto_name is used.
     pub name: Option<String>,
-    /// リポジトリ名やディレクトリ名から決まる名前。
+    /// Name derived from the repository or directory.
     pub auto_name: String,
     pub tabs: Vec<Tab>,
     pub active: usize,
@@ -74,14 +74,14 @@ impl Model {
         Workspace { id: self.next_ws, name: None, auto_name: auto_name.to_owned(), tabs: vec![tab], active: 0 }
     }
 
-    /// 新規ターミナル: Workspace を自動作成して、その中に置く。
+    /// New terminal: creates a workspace and puts the terminal in it.
     pub fn open_in_new_workspace(&mut self, id: TermId, auto_name: &str) {
         let ws = self.new_ws(Tab::new(id), auto_name);
         self.workspaces.push(ws);
         self.active = self.workspaces.len() - 1;
     }
 
-    /// 今の Workspace にタブを追加する。
+    /// Adds a tab to the current workspace.
     pub fn open_in_active(&mut self, id: TermId) {
         if let Some(ws) = self.workspaces.get_mut(self.active) {
             ws.tabs.push(Tab::new(id));
@@ -114,10 +114,10 @@ impl Model {
         }
     }
 
-    /// Claude Code の起動・終了を反映する。
+    /// Records that Claude Code started or stopped.
     ///
-    /// 起動したターミナルが他のタブと同居している場合は、専用の Workspace を
-    /// 作って移す。単独ならその Workspace をそのまま使う。
+    /// If the terminal shares its workspace with other tabs, it moves to a new
+    /// workspace of its own. If it is alone, it keeps the current workspace.
     pub fn set_agent(&mut self, id: TermId, running: bool, auto_name: &str) {
         let Some((w, t)) = self.find(id) else { return };
         let started = running && !self.workspaces[w].tabs[t].agent;
@@ -148,7 +148,7 @@ impl Model {
         }
     }
 
-    /// 空文字を渡すと自動の名前に戻る。
+    /// An empty name restores the automatic one.
     pub fn rename_workspace(&mut self, id: WsId, name: &str) {
         if let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == id) {
             ws.name = clean(name);
@@ -228,7 +228,7 @@ mod tests {
         assert_eq!(ids(&m), [vec![1, 3], vec![2], vec![4]]);
         assert_eq!(m.active_term(), Some(2));
         assert_eq!(m.workspaces[1].label(), "repo");
-        // 起動中の再通知で増えない
+        // Repeated notifications while it runs do not add workspaces.
         m.set_agent(2, true, "repo");
         assert_eq!(m.workspaces.len(), 3);
     }

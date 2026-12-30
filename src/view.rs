@@ -1,4 +1,4 @@
-//! 端末グリッドの描画と、キーボード・マウス入力。
+//! Draws the terminal grid and handles keyboard and mouse input.
 
 use std::sync::Arc;
 
@@ -18,7 +18,7 @@ use crate::input;
 use crate::session::{Session, Size};
 use crate::style::{self, Style};
 
-/// フォントを読み込む。指定のフォントがなければ Menlo を使い、エラーを返す。
+/// Loads fonts. If `family` is not installed, uses Menlo and returns an error.
 pub fn install_fonts(ctx: &egui::Context, family: &str) -> Result<(), String> {
     let mut fonts = egui::FontDefinitions::default();
     let bold = FontFamily::Name("bold".into());
@@ -73,7 +73,7 @@ fn palette(i: usize, style: &style::Colors) -> Color32 {
         232..=255 => Color32::from_gray((8 + 10 * (i - 232)) as u8),
         257 | 268 => style.background,
         258 => style.cursor,
-        // Dim 色 (259..267) は元の 8 色を暗くする。
+        // Dim colors (259..267) are darker versions of the first 8 colors.
         259..=266 => style.ansi[i - 259].lerp_to_gamma(Color32::BLACK, 0.3),
         _ => style.foreground,
     }
@@ -96,15 +96,15 @@ fn resolve(color: Color, colors: &Colors, style: &style::Colors) -> Color32 {
 
 #[derive(Default)]
 pub struct TermView {
-    /// 変換中の文字列。
+    /// Text being composed in the IME.
     preedit: String,
     scroll: f32,
-    /// マウスボタンの押下をプログラム側に渡しているか。
+    /// Whether the current mouse press is being reported to the program.
     reporting: bool,
 }
 
 impl TermView {
-    /// 1 文字分の大きさ。`line_height` は行の高さの倍率。
+    /// Size of one cell. `line_height` multiplies the row height.
     fn cell_size(ctx: &egui::Context, font_size: f32, line_height: f32) -> Vec2 {
         ctx.fonts_mut(|f| {
             let font = FontId::monospace(font_size);
@@ -113,7 +113,7 @@ impl TermView {
         })
     }
 
-    /// `focused` が false の間 (名前の編集中など) はキー入力を受け取らない。
+    /// Ignores key input while `focused` is false, such as during a rename.
     pub fn show(&mut self, ui: &mut Ui, session: &mut Session, style: &Style, font_size: f32, focused: bool) {
         let ctx = ui.ctx().clone();
         let cell = Self::cell_size(&ctx, font_size, style.font.line_height);
@@ -154,7 +154,7 @@ impl TermView {
     fn keyboard(&mut self, ui: &Ui, session: &Session) {
         let events = ui.input(|i| i.events.clone());
         let mode = *session.term.lock().mode();
-        // 変換中・確定直後の Enter や矢印は IME のもの。端末には送らない。
+        // Enter and arrow keys during or right after composition belong to the IME, not the terminal.
         let ime_busy = !self.preedit.is_empty() || events.iter().any(|e| matches!(e, Event::Ime(_)));
         for event in events {
             let bytes = match event {
@@ -168,7 +168,7 @@ impl TermView {
                 }
                 Event::Text(text) => text.into_bytes(),
                 Event::Paste(text) => input::encode_paste(&text, mode.contains(TermMode::BRACKETED_PASTE)),
-                // 画像はバイト列で送れない。Ctrl+V を送り、Claude Code に読み取らせる。
+                // Images cannot be sent as bytes. Send Ctrl+V and let Claude Code read the clipboard.
                 Event::PasteImage(_) => vec![0x16],
                 Event::Copy => {
                     if let Some(text) = session.term.lock().selection_to_string() {
@@ -257,7 +257,7 @@ impl TermView {
         }
     }
 
-    /// 描画して、カーソルの矩形を返す。
+    /// Paints the terminal and returns the cursor rectangle.
     #[expect(clippy::too_many_arguments)]
     fn paint(
         &self,
@@ -273,7 +273,7 @@ impl TermView {
         let painter = ui.painter_at(outer);
         let regular = FontId::monospace(font_size);
         let bold = FontId::new(font_size, FontFamily::Name("bold".into()));
-        // 行の高さを変えても、文字は行の中央に置く。
+        // Keep text vertically centered whatever the line height.
         let text_y = (cell.y - ui.ctx().fonts_mut(|f| f.row_height(&regular))) / 2.0;
 
         let term = session.term.lock();
@@ -281,7 +281,8 @@ impl TermView {
         let (colors, offset) = (content.colors, content.display_offset);
         let default_bg = indexed(NamedColor::Background as usize, colors, style);
         let cursor_color = indexed(NamedColor::Cursor as usize, colors, style);
-        // 通常の背景はパネル側で塗ってある。重ねると透明度が変わるので、OSC 11 で変えられたときだけ塗る。
+        // The panel already painted the normal background, and painting twice would change the
+        // opacity. Paint only if OSC 11 changed it.
         if default_bg != style.background {
             painter.rect_filled(outer, 0.0, default_bg);
         }
@@ -328,7 +329,7 @@ impl TermView {
                 continue;
             }
             let is_bold = flags.contains(Flags::BOLD);
-            // 隣り合う同じ書式の ASCII はまとめて描く。それ以外は桁がずれないよう 1 文字ずつ。
+            // Draw adjacent ASCII with the same style as one run. Draw the rest one by one to keep columns aligned.
             if item.c.is_ascii()
                 && let Some((run, text, b, color)) = texts.last_mut()
                 && text.is_ascii()
@@ -340,7 +341,7 @@ impl TermView {
                 *run = run.union(rect);
                 continue;
             }
-            // Claude Code の ⏺ は絵文字フォントに落ちるので、同じ形の文字で描く。
+            // Claude Code's ⏺ falls back to an emoji font, so draw a similar character instead.
             let mut text = String::from(if item.c == '⏺' { '●' } else { item.c });
             text.extend(item.zerowidth().into_iter().flatten());
             texts.push((rect, text, is_bold, fg));

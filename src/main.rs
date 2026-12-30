@@ -10,11 +10,11 @@ mod view;
 use eframe::egui;
 
 fn main() -> eframe::Result {
-    // SAFETY: スレッドを作る前なので、環境変数を安全に変更できる。
+    // SAFETY: no threads exist yet, so changing the environment is safe.
     unsafe {
-        // Claude Code の中から起動しても、子の Claude Code を入れ子と誤認させない。
+        // Keep a child Claude Code from thinking it is nested when wsterm is started from Claude Code.
         std::env::remove_var("CLAUDECODE");
-        // Finder から起動すると LANG がなく、日本語が文字化けする。
+        // LANG is unset when launched from Finder, which garbles Japanese text.
         if std::env::var_os("LANG").is_none() {
             std::env::set_var("LANG", "ja_JP.UTF-8");
         }

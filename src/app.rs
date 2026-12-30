@@ -1,4 +1,4 @@
-//! ウィンドウ全体: サイドバー、タブ、ショートカット。
+//! The whole window: sidebar, tabs and shortcuts.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -40,22 +40,22 @@ pub struct App {
     rx: mpsc::Receiver<(TermId, TermEvent)>,
     last_poll: Instant,
     rename: Option<Rename>,
-    /// Agent 実行中に閉じようとした端末と時刻 (2 回目で閉じる)。
+    /// Terminal the user tried to close while its agent was running, and when. A second try closes it.
     close_armed: Option<(TermId, Instant)>,
     error: Option<String>,
     style: Style,
-    /// 最後に読んだ設定ファイルの内容。
+    /// Contents of the configuration file when last read.
     config: Option<String>,
     config_error: Option<String>,
-    /// 設定した文字サイズからの差 (⌘+ / ⌘-)。
+    /// Offset from the configured font size (⌘+ / ⌘-).
     zoom: f32,
-    /// 他の wsterm が状態を使用中なら None (復元も保存もしない)。
+    /// None if another wsterm is using the state; then nothing is restored or saved.
     store: Option<Store>,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        // Cmd +/- は画面全体ではなく端末の文字サイズに使う。
+        // Use Cmd +/- for the terminal font size, not to zoom the whole window.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let (tx, rx) = mpsc::channel();
         let mut app = Self {
@@ -87,7 +87,7 @@ impl App {
         app
     }
 
-    /// 設定ファイルが変わっていれば反映する。誤りがあれば今の見た目を保つ。
+    /// Applies the configuration file if it changed. Keeps the current style if it has a mistake.
     fn reload_config(&mut self, ctx: &egui::Context) {
         let text = match style::read() {
             Ok(text) => text,
@@ -138,7 +138,7 @@ impl App {
         self.zoom = self.font_size() - self.style.font.size;
     }
 
-    /// 前回の Workspace を開き直す。シェルは新しく起動し、Claude Code は起動しない。
+    /// Reopens the previous workspaces. Shells start fresh, and Claude Code is not launched.
     fn restore(&mut self, ctx: &egui::Context) {
         let state = match Store::default_dir().map(|dir| Store::open(&dir)) {
             Some(Ok(Some(store))) => self.store.insert(store).load(),
@@ -154,7 +154,7 @@ impl App {
         for (i, saved) in state.workspaces.into_iter().enumerate() {
             let mut opened = Vec::new();
             for tab in saved.tabs {
-                // 消えたディレクトリは、残っている一番近い親で開く。
+                // If the directory is gone, use its closest remaining parent.
                 let cwd = tab.cwd.and_then(|d| d.ancestors().find(|p| p.is_dir()).map(PathBuf::from));
                 if let Some(id) = self.open(ctx, cwd, opened.is_empty()) {
                     self.model.rename_agent(id, tab.agent_name.as_deref().unwrap_or_default());
@@ -176,7 +176,7 @@ impl App {
     }
 
     fn save(&mut self) {
-        // シェルを起動できずに空になったときは、前回の内容を残す。
+        // Keep the previous state if we are empty only because no shell could start.
         if self.model.workspaces.is_empty() && self.error.is_some() {
             return;
         }
@@ -278,11 +278,11 @@ impl App {
         }
     }
 
-    /// 前面プロセスを見て、Claude Code の起動・終了と Workspace 名を更新する。
+    /// Checks foreground processes to track Claude Code starting and stopping, and to update workspace names.
     fn poll_processes(&mut self) {
         for (&id, session) in &self.sessions {
             let Some(pid) = session.foreground_pid() else { continue };
-            // 取得できないのは root のプロセスや切り替わりの瞬間。前の状態を保つ。
+            // This fails for root processes and during process switches. Keep the previous state.
             let Some(argv) = process::argv(pid) else { continue };
             let cwd = process::cwd(pid);
             let name = cwd.as_deref().map(process::auto_name);
@@ -301,7 +301,7 @@ impl App {
         let shift = cmd | Modifiers::SHIFT;
         let hit = |m, k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
 
-        // consume_shortcut は余分な Shift を許すため、Shift つきを先に調べる。
+        // consume_shortcut ignores extra Shift, so check the shortcuts with Shift first.
         if hit(shift, Key::R) {
             if let Some(tab) = self.model.active_tab().filter(|t| t.agent) {
                 self.start_rename(Target::Agent(tab.id));
@@ -351,7 +351,7 @@ impl App {
         }
     }
 
-    /// 編集中なら入力欄を描いて true を返す。
+    /// While `target` is being renamed, draws the text field and returns true.
     fn rename_field(&mut self, ui: &mut Ui, target: Target) -> bool {
         let Some(rename) = self.rename.as_mut().filter(|r| r.target == target) else { return false };
         let mut output = egui::TextEdit::singleline(&mut rename.text).desired_width(f32::INFINITY).show(ui);
@@ -461,7 +461,7 @@ impl App {
     }
 }
 
-/// サイドバーの 1 行。長い文字列は省略する。
+/// One sidebar row. Long text is truncated.
 fn row(ui: &mut Ui, active: bool, indent: f32, name: RichText, detail: Option<(&str, Color32)>) -> egui::Response {
     let detail = detail.filter(|(d, _)| !d.is_empty());
     let height = if detail.is_some() { 36.0 } else { 22.0 };
@@ -484,7 +484,7 @@ fn row(ui: &mut Ui, active: bool, indent: f32, name: RichText, detail: Option<(&
 
 impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        // 背後が透けるよう、色は各パネルだけで塗る。
+        // Only the panels paint a background, so that what is behind the window shows through.
         [0.0; 4]
     }
 
@@ -512,9 +512,10 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        // サイドバーより先に決める。名前を確定した Enter を、同じフレームで端末に渡さないため。
+        // Decide this before the sidebar, so the Enter that confirms a name
+        // does not reach the terminal in the same frame.
         let focused = self.rename.is_none();
-        // 幅の設定を変えたら、手で動かした幅を忘れて設定に従う。
+        // When the configured width changes, forget the width set by dragging.
         let width = self.style.layout.sidebar_width;
         egui::Panel::left(egui::Id::unique(("sidebar", width.to_bits())))
             .default_size(width)

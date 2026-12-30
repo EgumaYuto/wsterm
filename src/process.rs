@@ -1,15 +1,15 @@
-//! 端末の前面プロセスを調べる (macOS)。
+//! Inspects a terminal's foreground process (macOS).
 
 use std::ffi::{CStr, c_void};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// プロセスの実行ファイルパスと argv を返す。
+/// Returns the executable path followed by argv.
 pub fn argv(pid: i32) -> Option<Vec<String>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
     let mut size = 0usize;
     let null = std::ptr::null_mut();
-    // SAFETY: 1 回目でサイズを取得し、2 回目はそのサイズのバッファに書き込ませる。
+    // SAFETY: the first call gets the size, and the second writes into a buffer of that size.
     let buf = unsafe {
         if libc::sysctl(mib.as_mut_ptr(), 3, null, &mut size, null, 0) != 0 {
             return None;
@@ -24,7 +24,7 @@ pub fn argv(pid: i32) -> Option<Vec<String>> {
     parse_procargs(&buf)
 }
 
-/// レイアウト: argc (i32) | exec path | NUL 詰め | argv[0] NUL argv[1] NUL ...
+/// Layout: argc (i32) | exec path | NUL padding | argv[0] NUL argv[1] NUL ...
 fn parse_procargs(buf: &[u8]) -> Option<Vec<String>> {
     let argc = i32::from_ne_bytes(buf.get(..4)?.try_into().ok()?) as usize;
     let rest = &buf[4..];
@@ -39,19 +39,19 @@ fn base(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// `cmd[0]` は実行ファイルパス、`cmd[1..]` は argv。
+/// `cmd[0]` is the executable path and `cmd[1..]` is argv.
 pub fn is_claude(cmd: &[String]) -> bool {
     let is = |i: usize| cmd.get(i).is_some_and(|a| base(a) == "claude");
     if is(0) || is(1) {
         return true;
     }
-    // npm 版: node /path/to/claude または node .../claude-code/cli.js
+    // npm version: node /path/to/claude or node .../claude-code/cli.js
     cmd.first().is_some_and(|e| matches!(base(e), "node" | "bun"))
         && (is(2) || cmd.get(2).is_some_and(|a| a.contains("/claude-code/")))
 }
 
 pub fn cwd(pid: i32) -> Option<PathBuf> {
-    // SAFETY: 出力バッファは型どおりのサイズで、成功時のみ読む。
+    // SAFETY: the output buffer has the size of its type and is read only on success.
     unsafe {
         let mut info: libc::proc_vnodepathinfo = std::mem::zeroed();
         let size = size_of_val(&info) as i32;
@@ -64,7 +64,7 @@ pub fn cwd(pid: i32) -> Option<PathBuf> {
     }
 }
 
-/// Workspace の自動名。Git リポジトリなら「リポジトリ名 (ブランチ)」。
+/// Automatic workspace name: "repository (branch)" inside a Git repository.
 pub fn auto_name(dir: &Path) -> String {
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
     if let Some(root) = dir.ancestors().find(|p| p.join(".git").exists()) {

@@ -1,4 +1,4 @@
-//! Workspace の保存と復元。
+//! Saves and restores workspaces.
 
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
@@ -13,7 +13,7 @@ use crate::model::Model;
 pub struct State {
     pub workspaces: Vec<SavedWorkspace>,
     pub active: usize,
-    /// 設定した文字サイズからの差 (⌘+ / ⌘-)。
+    /// Offset from the configured font size (⌘+ / ⌘-).
     pub zoom: f32,
 }
 
@@ -43,7 +43,7 @@ impl State {
     }
 }
 
-/// 保存先。ロックを持つ 1 プロセスだけが読み書きする。
+/// Where state is stored. Only the process holding the lock reads and writes it.
 pub struct Store {
     dir: PathBuf,
     saved: Option<State>,
@@ -55,7 +55,7 @@ impl Store {
         Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/wsterm"))
     }
 
-    /// 他の wsterm が使用中なら None。
+    /// Returns None if another wsterm is using it.
     pub fn open(dir: &Path) -> io::Result<Option<Self>> {
         fs::create_dir_all(dir)?;
         let lock = File::create(dir.join("lock"))?;
@@ -70,7 +70,7 @@ impl Store {
         self.dir.join("state.json")
     }
 
-    /// 壊れたファイルは、上書きで失わないよう state.json.broken に移す。
+    /// Moves a broken file to state.json.broken so that it is not lost to an overwrite.
     pub fn load(&self) -> io::Result<State> {
         let bytes = match fs::read(self.path()) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(State::default()),
@@ -82,7 +82,7 @@ impl Store {
         })
     }
 
-    /// 前回から変わったときだけ書く。途中で落ちても壊れないよう、別名で書いてから置き換える。
+    /// Writes only when something changed. Writes to a temporary file and renames it, so a crash cannot corrupt it.
     pub fn save(&mut self, state: State) -> io::Result<()> {
         if self.saved.as_ref() == Some(&state) {
             return Ok(());
@@ -124,7 +124,7 @@ mod tests {
         let mut store = Store::open(&dir).unwrap().unwrap();
         assert_eq!(store.load().unwrap(), State::default());
         store.save(state.clone()).unwrap();
-        assert!(Store::open(&dir).unwrap().is_none(), "2 つ目は使えない");
+        assert!(Store::open(&dir).unwrap().is_none(), "a second instance must not get it");
         drop(store);
         assert_eq!(Store::open(&dir).unwrap().unwrap().load().unwrap(), state);
         fs::remove_dir_all(dir).unwrap();

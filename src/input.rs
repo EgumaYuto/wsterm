@@ -1,10 +1,10 @@
-//! キー入力を端末のバイト列に変換する。
+//! Converts key input to terminal bytes.
 
 use eframe::egui::{Key, Modifiers};
 
 pub fn encode_key(key: Key, m: Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
     let bytes: &[u8] = match key {
-        // Claude Code は ESC CR を「送信せず改行」と解釈する。
+        // Claude Code reads ESC CR as a newline that does not submit.
         Key::Enter if m.shift || m.alt => b"\x1b\r",
         Key::Enter => b"\r",
         Key::Tab if m.shift => b"\x1b[Z",
@@ -69,7 +69,7 @@ fn control(key: Key) -> Option<u8> {
 }
 
 pub fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
-    // ESC を除くことで、貼り付け内容が bracketed paste を抜け出せないようにする。
+    // Strip ESC so that pasted text cannot break out of bracketed paste.
     let text = text.replace('\x1b', "").replace("\r\n", "\r").replace('\n', "\r");
     if bracketed { format!("\x1b[200~{text}\x1b[201~") } else { text }.into_bytes()
 }

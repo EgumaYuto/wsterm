@@ -1,4 +1,4 @@
-//! 1 つのシェル (PTY + 端末エミュレータ)。
+//! A single shell (PTY and terminal emulator).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -28,7 +28,7 @@ pub struct Proxy {
 impl EventListener for Proxy {
     fn send_event(&self, event: Event) {
         match event {
-            // 端末問い合わせへの応答は、描画を待たずに返す。
+            // Answer terminal queries without waiting for a repaint.
             Event::PtyWrite(text) => {
                 if let Some(pty) = self.pty.get() {
                     let _ = pty.send(Msg::Input(text.into_bytes().into()));
@@ -119,9 +119,9 @@ impl Session {
         }
     }
 
-    /// 前面プロセスグループのリーダー。
+    /// Leader of the foreground process group.
     pub fn foreground_pid(&self) -> Option<i32> {
-        // SAFETY: master は self が所有する有効な fd。
+        // SAFETY: master is a valid fd owned by self.
         let pid = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
         (pid > 0).then_some(pid)
     }
@@ -147,13 +147,13 @@ mod tests {
         }
     }
 
-    /// 本物のシェルを起動し、出力・cwd・claude の起動と終了を検出できることを確認する。
+    /// Runs a real shell and checks output, cwd, and detection of claude starting and stopping.
     #[test]
     fn shell_round_trip_and_agent_detection() {
         let dir = std::env::temp_dir().join(format!("wsterm-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
-        // コピーしたシステムバイナリは macOS に強制終了されるため、リンクにする。
+        // Symlink instead of copying: macOS kills copied system binaries.
         std::os::unix::fs::symlink("/bin/sleep", dir.join("claude")).unwrap();
 
         let (tx, _rx) = mpsc::channel();
