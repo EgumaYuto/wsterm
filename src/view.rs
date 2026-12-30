@@ -281,7 +281,10 @@ impl TermView {
         let (colors, offset) = (content.colors, content.display_offset);
         let default_bg = indexed(NamedColor::Background as usize, colors, style);
         let cursor_color = indexed(NamedColor::Cursor as usize, colors, style);
-        painter.rect_filled(outer, 0.0, default_bg);
+        // 通常の背景はパネル側で塗ってある。重ねると透明度が変わるので、OSC 11 で変えられたときだけ塗る。
+        if default_bg != style.background {
+            painter.rect_filled(outer, 0.0, default_bg);
+        }
 
         let rect_at = |line: usize, col: usize, width: usize| {
             let min = area.min + vec2(col as f32 * cell.x, line as f32 * cell.y);

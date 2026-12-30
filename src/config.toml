@@ -15,14 +15,17 @@
 #sidebar_width = 220.0
 
 [colors]
-#foreground = "#d8dae0"
-#background = "#16181d"
-#cursor = "#d8dae0"
-#selection = "#364666"
-#sidebar = "#1b1b1b"
+# The default colors are Catppuccin Mocha.
+#foreground = "#cdd6f4"
+#background = "#1e1e2e"
+#cursor = "#f5e0dc"
+#selection = "#585b70"
+# How solid the background is, from 0.2 to 1.0 (opaque). Text stays opaque.
+#background_opacity = 0.9
+#sidebar = "#181825"
 # Claude agents and notices.
-#accent = "#d98a5f"
+#accent = "#fab387"
 # Secondary text in the sidebar.
-#muted = "#8b92a0"
+#muted = "#7f849c"
 # Black, red, green, yellow, blue, magenta, cyan, white, then the bright versions.
-#ansi = ["#2a2e37", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#c8ccd4", "#6b7280", "#f28b93", "#b5dc97", "#f2d399", "#8ac6f8", "#d99bea", "#7fd0da", "#ffffff"]
+#ansi = ["#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de", "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8"]

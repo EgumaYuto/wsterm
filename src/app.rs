@@ -119,7 +119,7 @@ impl App {
         } else {
             (egui::Theme::Dark, egui::Visuals::dark())
         };
-        visuals.panel_fill = c.sidebar;
+        visuals.panel_fill = c.sidebar.gamma_multiply(c.background_opacity);
         visuals.override_text_color = Some(c.foreground);
         visuals.selection.bg_fill = c.selection;
         visuals.selection.stroke.color = c.foreground;
@@ -483,6 +483,11 @@ fn row(ui: &mut Ui, active: bool, indent: f32, name: RichText, detail: Option<(&
 }
 
 impl eframe::App for App {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // 背後が透けるよう、色は各パネルだけで塗る。
+        [0.0; 4]
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events(ctx);
         if self.last_poll.elapsed() >= POLL {
@@ -514,7 +519,9 @@ impl eframe::App for App {
         egui::Panel::left(egui::Id::unique(("sidebar", width.to_bits())))
             .default_size(width)
             .show(ui, |ui| self.sidebar(ui));
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(self.style.colors.background)).show(ui, |ui| {
+        let colors = &self.style.colors;
+        let fill = colors.background.gamma_multiply(colors.background_opacity);
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(fill)).show(ui, |ui| {
             self.notices(ui);
             self.tabs(ui);
             let Some(id) = self.model.active_term() else { return };

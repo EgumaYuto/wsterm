@@ -42,6 +42,8 @@ pub struct Colors {
     pub foreground: Color32,
     #[serde(deserialize_with = "color")]
     pub background: Color32,
+    /// 背景とサイドバーの不透明度。
+    pub background_opacity: f32,
     #[serde(deserialize_with = "color")]
     pub cursor: Color32,
     #[serde(deserialize_with = "color")]
@@ -68,19 +70,21 @@ impl Default for Layout {
     }
 }
 
+/// Catppuccin Mocha。
 impl Default for Colors {
     fn default() -> Self {
         Self {
-            foreground: rgb(0xd8dae0),
-            background: rgb(0x16181d),
-            cursor: rgb(0xd8dae0),
-            selection: rgb(0x364666),
-            sidebar: rgb(0x1b1b1b),
-            accent: rgb(0xd98a5f),
-            muted: rgb(0x8b92a0),
+            foreground: rgb(0xcdd6f4),
+            background: rgb(0x1e1e2e),
+            background_opacity: 0.9,
+            cursor: rgb(0xf5e0dc),
+            selection: rgb(0x585b70),
+            sidebar: rgb(0x181825),
+            accent: rgb(0xfab387),
+            muted: rgb(0x7f849c),
             ansi: [
-                0x2a2e37, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xc8ccd4, //
-                0x6b7280, 0xf28b93, 0xb5dc97, 0xf2d399, 0x8ac6f8, 0xd99bea, 0x7fd0da, 0xffffff,
+                0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xbac2de, //
+                0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8,
             ]
             .map(rgb),
         }
@@ -115,6 +119,7 @@ pub fn parse(text: &str) -> Result<Style, String> {
         ("font.size", style.font.size, FONT_SIZE),
         ("font.line_height", style.font.line_height, 0.8..=2.0),
         ("layout.padding", style.layout.padding, 0.0..=100.0),
+        ("colors.background_opacity", style.colors.background_opacity, 0.2..=1.0),
         ("layout.sidebar_width", style.layout.sidebar_width, 100.0..=600.0),
     ];
     for (name, value, range) in limits {
@@ -164,7 +169,7 @@ mod tests {
         let all: Vec<_> = TEMPLATE.lines().map(|l| if is_setting(l) { &l[1..] } else { l }).collect();
         assert_eq!(parse(&all.join("\n")).unwrap(), Style::default());
         let count = |t: &toml::Table| t.values().map(|v| v.as_table().unwrap().len()).sum::<usize>();
-        assert_eq!(count(&all.join("\n").parse().unwrap()), 13);
+        assert_eq!(count(&all.join("\n").parse().unwrap()), 14);
     }
 
     #[test]
@@ -180,6 +185,7 @@ mod tests {
             "[font]\nsize = 0",
             "[font]\nsize = nan",
             "[font]\nsiez = 12",
+            "[colors]\nbackground_opacity = 0",
             "[colors]\naccent = \"red\"",
             "[colors]\naccent = \"#あい\"",
             "[colors]\nansi = [\"#000000\"]",

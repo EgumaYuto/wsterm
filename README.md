@@ -36,11 +36,12 @@ padding = 10
 sidebar_width = 240
 
 [colors]
-background = "#1e1e2e"
-accent = "#fab387"
+background = "#002b36"
+background_opacity = 0.85
+accent = "#cb4b16"
 ```
 
-You can also set the foreground, cursor, selection, sidebar, muted text and 16 ANSI colors. If the file has a mistake, wsterm shows the error and keeps the current style.
+The default colors are [Catppuccin Mocha](https://catppuccin.com/). You can also set the foreground, cursor, selection, sidebar, muted text and 16 ANSI colors. If the file has a mistake, wsterm shows the error and keeps the current style.
 
 ## Shortcuts
 
