@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# macOS runners can be scarce, so drop runs that a newer push replaces. Never cancel a release.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 jobs:
   build:
     runs-on: macos-latest
