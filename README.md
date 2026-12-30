@@ -71,15 +71,15 @@ mise exec -- cargo run --release
 
 - With nothing to restore, wsterm starts with a workspace in `~/.wsterm/ws`, creating the directory if needed.
 - Opening a new terminal (⌘T) creates a workspace.
-- Starting `claude` in a workspace with several tabs moves that tab into its own workspace.
+- Starting `claude` in a workspace with several panes moves that pane into its own workspace.
 - Workspaces are named after the Git repository and branch. A name you set yourself takes precedence.
 
 ## Restoring
 
-On launch, wsterm restores the previous workspaces, tabs, names, working directories and font size.
+On launch, wsterm restores the previous workspaces, panes, names, working directories and font size.
 Shells start fresh, without their previous screen contents.
 
-Claude Code sessions that were running when wsterm quit are resumed in the same tabs with `claude --resume`. Options you had passed to `claude` are not repeated. To turn this off, set `resume = false` under `[claude]` in the configuration file.
+Claude Code sessions that were running when wsterm quit are resumed in the same panes with `claude --resume`. Options you had passed to `claude` are not repeated. To turn this off, set `resume = false` under `[claude]` in the configuration file.
 
 - State is stored in `~/Library/Application Support/wsterm/state.json`.
 - If several instances are running, only the first one restores and saves state.
@@ -121,7 +121,8 @@ The default colors are [Catppuccin Mocha](https://catppuccin.com/). You can also
 | ⌘T | New terminal (in a new workspace) |
 | ⌘click | Open a link |
 | ⌘O | Choose a directory and open it in a new workspace |
-| ⌘D | Add a tab to the current workspace |
+| ⌘D | Split: open a terminal on the right |
+| ⌘[ / ⌘], ⌥⌘← / ⌥⌘→ | Move between panes |
 | ⌘W | Close (press twice while Claude Code is running) |
 | ⌘R / double-click | Rename the workspace |
 | ⇧⌘R / double-click | Rename the agent |

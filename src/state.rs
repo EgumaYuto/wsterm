@@ -21,27 +21,40 @@ pub struct State {
 #[serde(default)]
 pub struct SavedWorkspace {
     pub name: Option<String>,
-    pub tabs: Vec<SavedTab>,
+    /// Called tabs until 0.1.9.
+    #[serde(rename = "tabs")]
+    pub panes: Vec<SavedPane>,
     pub active: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct SavedTab {
+pub struct SavedPane {
     pub cwd: Option<PathBuf>,
     pub agent_name: Option<String>,
     /// Claude Code session to resume.
     pub session: Option<String>,
+    #[serde(default = "full_width")]
+    pub width: f32,
+}
+
+fn full_width() -> f32 {
+    1.0
 }
 
 impl State {
     pub fn capture(model: &Model, zoom: f32) -> Self {
         let workspaces = model.workspaces.iter().map(|ws| SavedWorkspace {
             name: ws.name.clone(),
-            tabs: ws
-                .tabs
+            panes: ws
+                .panes
                 .iter()
-                .map(|t| SavedTab { cwd: t.cwd.clone(), agent_name: t.agent_name.clone(), session: t.session.clone() })
+                .map(|t| SavedPane {
+                    cwd: t.cwd.clone(),
+                    agent_name: t.agent_name.clone(),
+                    session: t.session.clone(),
+                    width: t.width,
+                })
                 .collect(),
             active: ws.active,
         });
@@ -124,16 +137,16 @@ mod tests {
     fn round_trip() {
         let mut m = Model::default();
         m.open_in_new_workspace(1, "a");
-        m.open_in_active(2);
+        m.split_active(2);
         m.open_in_new_workspace(3, "b");
         m.rename_workspace(m.workspaces[0].id, "ログイン修正");
         m.rename_agent(2, "レビュー担当");
-        m.tab_mut(2).unwrap().cwd = Some("/tmp".into());
-        m.tab_mut(2).unwrap().session = Some("s".into());
+        m.pane_mut(2).unwrap().cwd = Some("/tmp".into());
+        m.pane_mut(2).unwrap().session = Some("s".into());
         m.select(0);
         let state = State::capture(&m, 2.0);
-        assert_eq!(state.workspaces[0].tabs[1].cwd.as_deref(), Some(Path::new("/tmp")));
-        assert_eq!(state.workspaces[0].tabs[1].session.as_deref(), Some("s"));
+        assert_eq!(state.workspaces[0].panes[1].cwd.as_deref(), Some(Path::new("/tmp")));
+        assert_eq!(state.workspaces[0].panes[1].session.as_deref(), Some("s"));
 
         let dir = temp("round-trip");
         let mut store = Store::open(&dir).unwrap().unwrap();
@@ -143,6 +156,13 @@ mod tests {
         drop(store);
         assert_eq!(Store::open(&dir).unwrap().unwrap().load().unwrap(), state);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reads_state_from_before_panes() {
+        let json = r#"{"workspaces":[{"tabs":[{"cwd":"/a"},{"cwd":"/b"}],"active":1}]}"#;
+        let state: State = serde_json::from_str(json).unwrap();
+        assert_eq!(state.workspaces[0].panes.iter().map(|p| p.width).collect::<Vec<_>>(), [1.0, 1.0]);
     }
 
     #[test]

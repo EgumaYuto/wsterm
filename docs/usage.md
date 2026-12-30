@@ -10,13 +10,13 @@ See [Install](../README.md#install) in the README for Homebrew, the install scri
 
 wsterm updates itself only when it runs from `wsterm.app` in a folder it can write to, such as `/Applications`. If macOS runs the app from a temporary read-only copy, which can happen when you open a browser download straight from the Downloads folder, wsterm asks you to move it. A copy started with `cargo run` never updates itself.
 
-## Workspaces, tabs and agents
+## Workspaces, panes and agents
 
 The window has a sidebar on the left and a terminal on the right.
 
 - A **workspace** is a group of terminals, usually for one repository or task. The sidebar lists them under "Workspaces", and the title bar shows the name of the current one.
-- A **tab** is one shell. A workspace starts with one tab. When it has two or more, a row of tabs appears above the terminal.
-- An **agent** is a tab where Claude Code is running. It appears in the sidebar under its workspace as `● Claude`, with the terminal title below it. It disappears from the sidebar when Claude Code exits.
+- A **pane** is one shell. A workspace starts with one pane. When it has two or more, they are shown side by side, with a line above the active one.
+- An **agent** is a pane where Claude Code is running. It appears in the sidebar under its workspace as `● Claude`, with the terminal title below it. It disappears from the sidebar when Claude Code exits.
 
 ### First launch
 
@@ -28,16 +28,16 @@ With nothing to restore, wsterm opens one workspace in `~/.wsterm/ws`, creating 
 |---|---|
 | Open a terminal in a new workspace | ⌘T, or the `+` button in the sidebar |
 | Choose a directory and open it in a new workspace | ⌘O, or the 📂 button in the sidebar |
-| Add a tab to the current workspace | ⌘D |
+| Split the current pane and open a terminal on its right | ⌘D |
 
 ⌘T and ⌘D start in the working directory of the current terminal. The ⌘O dialog also starts there, and can create a new directory.
 
 ### Working with Claude Code
 
-Run `claude` in any tab as usual. wsterm checks every terminal's foreground process about every 0.7 seconds:
+Run `claude` in any pane as usual. wsterm checks every terminal's foreground process about every 0.7 seconds:
 
-- If the tab is alone in its workspace, the workspace stays as it is and the agent appears under it.
-- If the workspace has other tabs, the tab moves to a new workspace of its own, placed right after the old one. That way each agent gets its own entry in the sidebar.
+- If the pane is alone in its workspace, the workspace stays as it is and the agent appears under it.
+- If the workspace has other panes, the pane moves to a new workspace of its own, placed right after the old one. That way each agent gets its own entry in the sidebar.
 - An agent that starts in the background does not take the focus.
 
 Click an agent in the sidebar to jump to it. wsterm recognizes the native `claude` binary and the npm version run through `node` or `bun`. It reads only the process arguments: it adds no hooks and changes no Claude Code settings.
@@ -49,7 +49,7 @@ Some keys behave differently to suit Claude Code:
 
 ### Names
 
-Workspaces are named automatically after the current tab's directory:
+Workspaces are named automatically after the active pane's directory:
 
 - Inside a Git repository: the repository name, followed by the branch in parentheses unless it is `main` or `master`, such as `wsterm (fix-ime)`. Worktrees and submodules work too.
 - In your home directory: `~`.
@@ -57,9 +57,7 @@ Workspaces are named automatically after the current tab's directory:
 
 The name follows you as you `cd`. To set your own name, press ⌘R or double-click the workspace in the sidebar, type it and press Enter. Esc cancels. A name you set stays until you clear it; renaming to an empty name brings the automatic name back.
 
-Agents are called `Claude` by default. To tell several apart, press ⇧⌘R while the agent's tab is active, or double-click the agent in the sidebar. The name is kept when Claude Code exits and starts again in the same tab.
-
-Tabs are labelled with the agent name, or with the last part of the terminal title (usually the directory), or `shell`.
+Agents are called `Claude` by default. To tell several apart, press ⇧⌘R while the agent's pane is active, or double-click the agent in the sidebar. The name is kept when Claude Code exits and starts again in the same pane.
 
 ### Switching
 
@@ -68,20 +66,23 @@ Tabs are labelled with the agent name, or with the last part of the terminal tit
 | Go to workspace 1 to 9 | ⌘1 to ⌘9 |
 | Go to the next or previous workspace | ⇧⌘] / ⇧⌘[ |
 | Go to a workspace or an agent | Click it in the sidebar |
-| Go to a tab | Click it in the row of tabs |
+| Go to the next or previous pane | ⌘] / ⌘[, or ⌥⌘→ / ⌥⌘← |
+| Go to a pane | Click it |
+
+Drag the line between two panes to change their widths. Double-click it to make all panes the same width.
 
 ### Closing
 
-⌘W closes the current tab. A tab also closes when its shell exits, for example with `exit`. A workspace disappears with its last tab, and wsterm quits when no workspace is left.
+⌘W closes the active pane. A pane also closes when its shell exits, for example with `exit`. A workspace disappears with its last pane, and wsterm quits when no workspace is left.
 
-If Claude Code is running in the tab, ⌘W shows a warning first. Press ⌘W again within 3 seconds to close it.
+If Claude Code is running in the pane, ⌘W shows a warning first. Press ⌘W again within 3 seconds to close it.
 
 ## The terminal
 
 - **Select** by dragging. Double-click selects a word and triple-click a line.
 - **Copy** with ⌘C and **paste** with ⌘V. Pasted text is sent as a bracketed paste when the program asks for it, and escape characters are removed from it.
 - **Open a link** with ⌘click. Holding ⌘ underlines the link under the pointer. This works for `https://`, `http://` and `mailto:` links, including ones that wrap over several rows and ones a program attaches to other text.
-- **Scroll** with the trackpad or mouse wheel. 10,000 lines of scrollback are kept per tab. Typing scrolls back to the bottom.
+- **Scroll** with the trackpad or mouse wheel. 10,000 lines of scrollback are kept per pane. Typing scrolls back to the bottom.
 - When a program uses the mouse (such as Claude Code or vim), clicks and the wheel go to the program. Hold ⇧ to select text instead. ⌘click still opens links.
 - **Font size**: ⌘+ and ⌘- change it for all terminals, and ⌘0 goes back to the size in the settings.
 - Japanese input methods work as usual. The text being composed is shown at the cursor.
@@ -112,11 +113,11 @@ If `LANG` is not set, as when wsterm is opened from the Finder, it is set to `ja
 When you quit and open wsterm again, it restores:
 
 - the workspaces, their order and which one was active
-- the tabs in each workspace and which one was active
+- the panes in each workspace, their widths and which one was active
 - workspace names and agent names you set
-- each tab's working directory (if a directory no longer exists, its closest existing parent)
+- each pane's working directory (if a directory no longer exists, its closest existing parent)
 - the font size set with ⌘+ / ⌘-
-- the Claude Code sessions that were running, each in its own tab
+- the Claude Code sessions that were running, each in its own pane
 
 The shells themselves start fresh. Screen contents and scrollback are not kept.
 
@@ -199,7 +200,7 @@ To turn automatic updates off, uncheck the switch in the **General** tab, or set
 | An error about the configuration file | Fix the mistake it describes in `~/.config/wsterm/config.toml` and save |
 | "Font not found" | Check the font family name, or pick a font in the settings |
 | Workspaces were not restored | Another copy of wsterm may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken` |
-| A Claude Code session was not resumed | Run `claude --resume` in the tab and pick it from the list. Sessions that ran in wsterm 0.1.5 or earlier were not recorded |
-| A Claude Code tab does not show as an agent | wsterm looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized |
+| A Claude Code session was not resumed | Run `claude --resume` in the pane and pick it from the list. Sessions that ran in wsterm 0.1.5 or earlier were not recorded |
+| A Claude Code pane does not show as an agent | wsterm looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized |
 
 Error messages appear above the terminal. Click one to dismiss it. Errors about the configuration file or the font stay until you fix the cause.

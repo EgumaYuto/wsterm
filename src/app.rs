@@ -1,4 +1,4 @@
-//! The whole window: sidebar, tabs and shortcuts.
+//! The whole window: sidebar, panes and shortcuts.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -257,24 +257,35 @@ impl App {
         let mut active = None;
         for (i, saved) in state.workspaces.into_iter().enumerate() {
             let mut opened = Vec::new();
-            for tab in saved.tabs {
-                let exists = tab.cwd.as_ref().is_some_and(|d| d.is_dir());
+            let mut widths = Vec::new();
+            for pane in saved.panes {
+                let exists = pane.cwd.as_ref().is_some_and(|d| d.is_dir());
                 // If the directory is gone, use its closest remaining parent.
-                let cwd = tab.cwd.and_then(|d| d.ancestors().find(|p| p.is_dir()).map(PathBuf::from));
+                let cwd = pane.cwd.and_then(|d| d.ancestors().find(|p| p.is_dir()).map(PathBuf::from));
                 if let Some(id) = self.open(ctx, cwd, opened.is_empty()) {
-                    self.model.rename_agent(id, tab.agent_name.as_deref().unwrap_or_default());
+                    self.model.rename_agent(id, pane.agent_name.as_deref().unwrap_or_default());
                     opened.push(id);
+                    widths.push((id, pane.width));
                     // Claude Code finds a session only from the directory it belongs to.
                     if self.style.claude.resume && exists {
-                        self.resume(id, tab.session);
+                        self.resume(id, pane.session);
                     }
+                }
+            }
+            // Opening a pane halves the one before it, so set the widths once all are open.
+            for (id, width) in widths {
+                if let Some(pane) = self.model.pane_mut(id)
+                    && width.is_finite()
+                    && width > 0.0
+                {
+                    pane.width = width;
                 }
             }
             let Some(&id) = opened.get(saved.active).or(opened.last()) else { continue };
             self.model.focus(id);
             let ws = &mut self.model.workspaces[self.model.active];
             ws.name = saved.name;
-            if let Some(dir) = &ws.tabs[ws.active].cwd {
+            if let Some(dir) = &ws.panes[ws.active].cwd {
                 ws.auto_name = process::auto_name(dir);
             }
             if i == state.active {
@@ -287,10 +298,10 @@ impl App {
     /// Types the command into the shell, so that aliases work and the shell remains after Claude Code exits.
     fn resume(&mut self, id: TermId, session: Option<String>) {
         let Some(command) = session.as_deref().and_then(process::resume_command) else { return };
-        if let (Some(tab), Some(s)) = (self.model.tab_mut(id), self.sessions.get(&id)) {
+        if let (Some(pane), Some(s)) = (self.model.pane_mut(id), self.sessions.get(&id)) {
             s.write(format!("{command}\r").into_bytes());
-            tab.session = session;
-            tab.resuming = Some(Instant::now());
+            pane.session = session;
+            pane.resuming = Some(Instant::now());
         }
     }
 
@@ -323,10 +334,10 @@ impl App {
                 if new_workspace {
                     self.model.open_in_new_workspace(id, &name);
                 } else {
-                    self.model.open_in_active(id);
+                    self.model.split_active(id);
                 }
-                if let Some(tab) = self.model.tab_mut(id) {
-                    tab.cwd = cwd;
+                if let Some(pane) = self.model.pane_mut(id) {
+                    pane.cwd = cwd;
                 }
                 Some(id)
             }
@@ -361,7 +372,7 @@ impl App {
     }
 
     fn request_close(&mut self, id: TermId) {
-        let running = self.model.tab_mut(id).is_some_and(|t| t.agent);
+        let running = self.model.pane_mut(id).is_some_and(|t| t.agent);
         let confirmed = self.close_armed.is_some_and(|(t, at)| t == id && at.elapsed() < Duration::from_secs(3));
         if running && !confirmed {
             self.close_armed = Some((id, Instant::now()));
@@ -373,7 +384,7 @@ impl App {
     fn start_rename(&mut self, target: Target) {
         let text = match target {
             Target::Workspace(id) => self.model.workspaces.iter().find(|w| w.id == id).map(|w| w.label().to_owned()),
-            Target::Agent(id) => self.model.tab_mut(id).map(|t| t.agent_label().to_owned()),
+            Target::Agent(id) => self.model.pane_mut(id).map(|t| t.agent_label().to_owned()),
         };
         self.rename = text.map(|text| Rename { target, text, started: false });
     }
@@ -382,13 +393,13 @@ impl App {
         while let Ok((id, event)) = self.rx.try_recv() {
             match event {
                 TermEvent::Title(title) => {
-                    if let Some(tab) = self.model.tab_mut(id) {
-                        tab.title = title;
+                    if let Some(pane) = self.model.pane_mut(id) {
+                        pane.title = title;
                     }
                 }
                 TermEvent::ResetTitle => {
-                    if let Some(tab) = self.model.tab_mut(id) {
-                        tab.title.clear();
+                    if let Some(pane) = self.model.pane_mut(id) {
+                        pane.title.clear();
                     }
                 }
                 TermEvent::ClipboardStore(_, text) => ctx.copy_text(text),
@@ -419,14 +430,14 @@ impl App {
             let name = cwd.as_deref().map(process::auto_name);
             let agent = process::is_claude(&argv);
             self.model.set_agent(id, agent, name.as_deref().unwrap_or("workspace"));
-            if let Some(tab) = self.model.tab_mut(id) {
-                tab.set_session(if agent { process::claude_session(pid) } else { None });
+            if let Some(pane) = self.model.pane_mut(id) {
+                pane.set_session(if agent { process::claude_session(pid) } else { None });
             }
             if let Some(name) = name {
                 self.model.set_auto_name(id, name);
             }
-            if let (Some(tab), Some(_)) = (self.model.tab_mut(id), &cwd) {
-                tab.cwd = cwd;
+            if let (Some(pane), Some(_)) = (self.model.pane_mut(id), &cwd) {
+                pane.cwd = cwd;
             }
         }
     }
@@ -438,8 +449,8 @@ impl App {
 
         // consume_shortcut ignores extra Shift, so check the shortcuts with Shift first.
         if hit(shift, Key::R) {
-            if let Some(tab) = self.model.active_tab().filter(|t| t.agent) {
-                self.start_rename(Target::Agent(tab.id));
+            if let Some(pane) = self.model.active_pane().filter(|t| t.agent) {
+                self.start_rename(Target::Agent(pane.id));
             }
         } else if hit(cmd, Key::R)
             && let Some(ws) = self.model.workspaces.get(self.model.active)
@@ -451,6 +462,13 @@ impl App {
         }
         if hit(shift, Key::OpenBracket) || hit(shift, Key::OpenCurlyBracket) {
             self.model.cycle(-1);
+        }
+        let option = cmd | Modifiers::ALT;
+        if hit(cmd, Key::CloseBracket) || hit(option, Key::ArrowRight) {
+            self.model.cycle_pane(1);
+        }
+        if hit(cmd, Key::OpenBracket) || hit(option, Key::ArrowLeft) {
+            self.model.cycle_pane(-1);
         }
         if hit(cmd, Key::T) {
             self.open(ctx, self.active_cwd(), true);
@@ -542,16 +560,16 @@ impl App {
                         self.start_rename(target);
                     }
                 }
-                for tab in ws.tabs.iter().filter(|t| t.agent) {
-                    let target = Target::Agent(tab.id);
+                for pane in ws.panes.iter().filter(|t| t.agent) {
+                    let target = Target::Agent(pane.id);
                     if self.rename_field(ui, target) {
                         continue;
                     }
-                    let name = RichText::new(format!("● {}", tab.agent_label())).color(self.style.colors.accent);
-                    let r = row(ui, false, 12.0, name, Some((&tab.title, self.style.colors.muted)))
+                    let name = RichText::new(format!("● {}", pane.agent_label())).color(self.style.colors.accent);
+                    let r = row(ui, false, 12.0, name, Some((&pane.title, self.style.colors.muted)))
                         .on_hover_text(t!("sidebar.rename_agent"));
                     if r.clicked() {
-                        self.model.focus(tab.id);
+                        self.model.focus(pane.id);
                     }
                     if r.double_clicked() {
                         self.start_rename(target);
@@ -623,7 +641,7 @@ impl App {
         if !response.clicked() {
             return;
         }
-        let running = self.model.workspaces.iter().flat_map(|w| &w.tabs).any(|t| t.agent);
+        let running = self.model.workspaces.iter().flat_map(|w| &w.panes).any(|t| t.agent);
         if !ready {
             self.check_requested = true;
             updater.check();
@@ -658,22 +676,60 @@ impl App {
         }
     }
 
-    fn tabs(&mut self, ui: &mut Ui) {
-        let Some(ws) = self.model.workspaces.get(self.model.active) else { return };
-        if ws.tabs.len() < 2 {
-            return;
+    /// Draws the panes of the current workspace side by side.
+    fn panes(&mut self, ui: &mut Ui, focused: bool) {
+        const DIVIDER: f32 = 5.0;
+        const MIN_WIDTH: f32 = 60.0;
+        let font_size = self.font_size();
+        let Some(ws) = self.model.workspaces.get_mut(self.model.active) else { return };
+        let area = ui.available_rect_before_wrap();
+        let count = ws.panes.len();
+        let total: f32 = ws.panes.iter().map(|p| p.width).sum();
+        let scale = (area.width() - DIVIDER * (count - 1) as f32).max(1.0) / total;
+
+        let mut left = area.left();
+        let mut rects = Vec::new();
+        for pane in &ws.panes {
+            let size = vec2(pane.width * scale, area.height());
+            rects.push(egui::Rect::from_min_size(egui::pos2(left, area.top()), size));
+            left += size.x + DIVIDER;
         }
-        let mut chosen = None;
-        ui.horizontal(|ui| {
-            for (i, tab) in ws.tabs.iter().enumerate() {
-                let label: String = tab.tab_label().chars().take(24).collect();
-                if ui.selectable_label(i == ws.active, label).clicked() {
-                    chosen = Some(tab.id);
-                }
+        if ui.input(|i| i.pointer.primary_pressed())
+            && let Some(clicked) = rects.iter().position(|&r| ui.rect_contains_pointer(r))
+        {
+            ws.active = clicked;
+        }
+        for (i, (pane, &rect)) in ws.panes.iter().zip(&rects).enumerate() {
+            let active = i == ws.active;
+            if let (Some(session), Some(view)) = (self.sessions.get_mut(&pane.id), self.views.get_mut(&pane.id)) {
+                ui.scope_builder(egui::UiBuilder::new().id_salt(pane.id).max_rect(rect), |ui| {
+                    view.show(ui, session, &self.style, font_size, focused && active);
+                });
             }
-        });
-        if let Some(id) = chosen {
-            self.model.focus(id);
+            if active && count > 1 {
+                ui.painter().hline(rect.x_range(), rect.top() + 0.5, egui::Stroke::new(1.0, self.style.colors.accent));
+            }
+        }
+
+        for i in 1..count {
+            let gap = egui::Rect::from_x_y_ranges(rects[i - 1].right()..=rects[i].left(), area.y_range());
+            let response = ui.interact(gap, ui.scope_id().with(("divider", ws.panes[i].id)), Sense::click_and_drag());
+            let response = response.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+            let colors = &self.style.colors;
+            let strength = if response.hovered() || response.dragged() { 0.4 } else { 0.15 };
+            let color = colors.background.lerp_to_gamma(colors.foreground, strength);
+            ui.painter().vline(gap.center().x, gap.y_range(), egui::Stroke::new(1.0, color));
+            if response.double_clicked() {
+                ws.panes.iter_mut().for_each(|p| p.width = 1.0);
+                break;
+            }
+            let both = ws.panes[i - 1].width + ws.panes[i].width;
+            let min = (MIN_WIDTH / scale).min(both / 2.0);
+            if response.dragged() {
+                let width = ws.panes[i - 1].width + response.drag_delta().x / scale;
+                ws.panes[i - 1].width = width.clamp(min, both - min);
+                ws.panes[i].width = both - ws.panes[i - 1].width;
+            }
         }
     }
 }
@@ -766,12 +822,7 @@ impl eframe::App for App {
         let fill = colors.background.gamma_multiply(colors.background_opacity);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(fill)).show(ui, |ui| {
             self.notices(ui);
-            self.tabs(ui);
-            let Some(id) = self.model.active_term() else { return };
-            let font_size = self.font_size();
-            if let (Some(session), Some(view)) = (self.sessions.get_mut(&id), self.views.get_mut(&id)) {
-                view.show(ui, session, &self.style, font_size, focused);
-            }
+            self.panes(ui, focused);
         });
     }
 }
