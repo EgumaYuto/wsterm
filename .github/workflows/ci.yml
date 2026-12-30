@@ -13,10 +13,11 @@ on:
 permissions:
   contents: read
 
-# macOS runners can be scarce, so drop runs that a newer push replaces. Never cancel a release.
+# macOS runners can be scarce, so drop pull request runs that a newer push replaces.
+# Never cancel others: releases publish the package from the run of their commit on main.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   build:
