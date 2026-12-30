@@ -14,6 +14,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::i18n::t;
+
 const LATEST: &str = "https://api.github.com/repos/EgumaYuto/wsterm/releases/latest";
 const BUNDLE_ID: &str = "io.github.egumayuto.wsterm";
 /// Must match the zip that CI builds with `scripts/bundle.sh`.
@@ -153,7 +155,7 @@ fn pick(json: &str, current: &str) -> Result<Option<(String, Asset)>, String> {
 fn download(app: &Path, version: &str, asset: &Asset) -> Result<Update, String> {
     // macOS runs a freshly downloaded app from a read-only copy until it is moved.
     if app.components().any(|c| c.as_os_str() == "AppTranslocation") {
-        return Err("wsterm.app を「アプリケーション」フォルダに移動してください".into());
+        return Err(t!("error.move_app").into());
     }
     // Stage beside the app: renaming works only within a volume.
     let staging = app.with_file_name(".wsterm-update");

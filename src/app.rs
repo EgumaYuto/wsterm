@@ -10,6 +10,7 @@ use alacritty_terminal::vte::ansi::Rgb;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, Color32, Key, KeyboardShortcut, Modifiers, RichText, Sense, Ui, vec2};
 
+use crate::i18n::{self, t};
 use crate::model::{Model, TermId, WsId};
 use crate::process;
 use crate::session::{Session, Size};
@@ -134,7 +135,7 @@ impl App {
         let text = match style::read() {
             Ok(text) => text,
             Err(e) => {
-                self.config_error = Some(format!("設定ファイルを読めません: {e}"));
+                self.config_error = Some(t!("error.config_read", error = e));
                 self.config = None;
                 self.config_valid = false;
                 return;
@@ -150,12 +151,13 @@ impl App {
                 let font_changed = style.font.family != self.style.font.family || self.config_error.is_some();
                 self.apply_style(ctx, style, font_changed);
             }
-            Err(e) => self.config_error = Some(format!("設定ファイルに誤りがあります: {e}")),
+            Err(e) => self.config_error = Some(t!("error.config_invalid", error = e)),
         }
         self.config = Some(text);
     }
 
     fn apply_style(&mut self, ctx: &egui::Context, style: Style, load_fonts: bool) {
+        i18n::set(style.general.language);
         self.config_error = if load_fonts { view::install_fonts(ctx, &style.font.family).err() } else { None };
         let c = &style.colors;
         let light = c.sidebar.intensity() > 0.5;
@@ -194,7 +196,7 @@ impl App {
         let Some(settings) = &mut self.settings else { return };
         let mut style = self.style.clone();
         let window = egui::ViewportBuilder::default()
-            .with_title("wsterm の設定")
+            .with_title(t!("settings.window"))
             .with_fullsize_content_view(true)
             .with_titlebar_shown(false)
             .with_title_shown(false)
@@ -219,7 +221,7 @@ impl App {
         if response.open_file
             && let Err(e) = style::open_in_editor()
         {
-            self.error = Some(format!("設定ファイルを開けませんでした: {e}"));
+            self.error = Some(t!("error.config_open", error = e));
         }
     }
 
@@ -227,7 +229,7 @@ impl App {
         self.unsaved_style = false;
         match style::write(&self.style) {
             Ok(text) => self.config = Some(text),
-            Err(e) => self.error = Some(format!("設定を保存できませんでした: {e}")),
+            Err(e) => self.error = Some(t!("error.settings_save", error = e)),
         }
     }
 
@@ -248,7 +250,7 @@ impl App {
             Some(Ok(None)) | None => return,
         };
         let state = state.unwrap_or_else(|e| {
-            self.error = Some(format!("前回の Workspace を復元できませんでした: {e}"));
+            self.error = Some(t!("error.restore", error = e));
             State::default()
         });
         self.zoom = state.zoom;
@@ -300,7 +302,7 @@ impl App {
         if let Some(store) = &mut self.store
             && let Err(e) = store.save(State::capture(&self.model, self.zoom))
         {
-            self.error = Some(format!("Workspace を保存できませんでした: {e}"));
+            self.error = Some(t!("error.save", error = e));
         }
     }
 
@@ -329,7 +331,7 @@ impl App {
                 Some(id)
             }
             Err(e) => {
-                self.error = Some(format!("シェルを起動できませんでした: {e}"));
+                self.error = Some(t!("error.shell", error = e));
                 None
             }
         }
@@ -337,7 +339,8 @@ impl App {
 
     /// Lets the user choose a directory and opens it in a new workspace. Blocks until the dialog closes.
     fn open_directory(&mut self, ctx: &egui::Context) {
-        let mut dialog = rfd::FileDialog::new().set_title("ディレクトリを開く").set_can_create_directories(true);
+        let mut dialog =
+            rfd::FileDialog::new().set_title(t!("sidebar.choose_directory")).set_can_create_directories(true);
         if let Some(dir) = self.active_cwd() {
             dialog = dialog.set_directory(dir);
         }
@@ -513,12 +516,12 @@ impl App {
     fn sidebar(&mut self, ui: &mut Ui) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Workspaces").color(self.style.colors.muted).small());
+            ui.label(RichText::new(t!("sidebar.workspaces")).color(self.style.colors.muted).small());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("+").on_hover_text("新規ターミナル (⌘T)").clicked() {
+                if ui.small_button("+").on_hover_text(t!("sidebar.new_terminal")).clicked() {
                     self.open(ui.ctx(), self.active_cwd(), true);
                 }
-                if ui.small_button("📂").on_hover_text("ディレクトリを選んで開く (⌘O)").clicked() {
+                if ui.small_button("📂").on_hover_text(t!("sidebar.open_directory")).clicked() {
                     self.open_directory(ui.ctx());
                 }
             });
@@ -531,7 +534,7 @@ impl App {
                 let target = Target::Workspace(ws.id);
                 if !self.rename_field(ui, target) {
                     let r = row(ui, active, 0.0, RichText::new(ws.label()).strong(), None)
-                        .on_hover_text("ダブルクリックで名前を変更 (⌘R)");
+                        .on_hover_text(t!("sidebar.rename_workspace"));
                     if r.clicked() {
                         self.model.select(i);
                     }
@@ -546,7 +549,7 @@ impl App {
                     }
                     let name = RichText::new(format!("● {}", tab.agent_label())).color(self.style.colors.accent);
                     let r = row(ui, false, 12.0, name, Some((&tab.title, self.style.colors.muted)))
-                        .on_hover_text("ダブルクリックで名前を変更 (⇧⌘R)");
+                        .on_hover_text(t!("sidebar.rename_agent"));
                     if r.clicked() {
                         self.model.focus(tab.id);
                     }
@@ -571,12 +574,12 @@ impl App {
                 update::Event::CheckFailed(e) => {
                     // Being offline is normal, so report it only if the user asked.
                     if self.check_requested {
-                        self.error = Some(format!("更新を確認できませんでした: {e}"));
+                        self.error = Some(t!("error.update_check", error = e));
                     }
                     UpdateState::Idle
                 }
                 update::Event::DownloadFailed(e) => {
-                    self.error = Some(format!("更新できませんでした: {e}"));
+                    self.error = Some(t!("error.update", error = e));
                     UpdateState::Idle
                 }
             };
@@ -588,28 +591,36 @@ impl App {
         const SHOWN: Duration = Duration::from_secs(5);
         let Some(updater) = &self.updater else { return };
         let armed = self.update_armed.is_some_and(|at| at.elapsed() < SHOWN);
-        let (label, hint) = match &self.update {
-            UpdateState::Checking => ("確認中…".into(), None),
-            UpdateState::UpToDate(at) if at.elapsed() < SHOWN => ("最新版です".into(), None),
-            UpdateState::Idle | UpdateState::UpToDate(_) => {
-                ("更新を確認".into(), Some(concat!("現在のバージョン: ", env!("CARGO_PKG_VERSION"))))
-            }
-            UpdateState::Downloading(version) => (format!("{version} を取得中…"), None),
-            UpdateState::Ready(_) if armed => {
-                ("Claude Code を止めて更新".into(), Some("もう一度クリックすると更新します"))
-            }
-            UpdateState::Ready(update) => {
-                (format!("{} に更新", update.version), Some("再起動して更新します。Workspace は復元されます"))
-            }
+        let status = match &self.update {
+            UpdateState::Checking => Some(t!("update.checking").to_owned()),
+            UpdateState::UpToDate(at) if at.elapsed() < SHOWN => Some(t!("update.up_to_date").to_owned()),
+            UpdateState::Downloading(version) => Some(t!("update.downloading", version = version)),
+            _ => None,
         };
-        let ready = matches!(self.update, UpdateState::Ready(_));
-        let color = if ready { self.style.colors.accent } else { self.style.colors.muted };
-        let text = RichText::new(label).small().color(color);
-        let Some(hint) = hint else {
-            ui.label(text);
+        let colors = &self.style.colors;
+        if let Some(status) = status {
+            ui.label(RichText::new(status).size(11.5).color(colors.muted));
             return;
+        }
+        let ready = matches!(self.update, UpdateState::Ready(_));
+        let (label, hint) = match &self.update {
+            UpdateState::Ready(_) if armed => (t!("update.confirm"), t!("update.confirm_hint").to_owned()),
+            UpdateState::Ready(update) => (t!("update.button"), t!("update.install", version = update.version)),
+            _ => (t!("update.button"), t!("update.check", version = env!("CARGO_PKG_VERSION"))),
         };
-        if !ui.small_button(text).on_hover_text(hint).clicked() {
+        ui.spacing_mut().button_padding = vec2(9.0, 0.0);
+        ui.spacing_mut().interact_size.y = 18.0;
+        let button = egui::Button::new(RichText::new(label).size(11.5).color(colors.accent))
+            .fill(colors.accent.gamma_multiply(0.15))
+            .corner_radius(9.0);
+        let response = ui.add(button).on_hover_text(hint);
+        if ready {
+            // A notification dot, with a gap around it to stand out from the button.
+            let center = response.rect.right_top() + vec2(-2.0, 2.0);
+            ui.painter().circle_filled(center, 5.0, colors.sidebar);
+            ui.painter().circle_filled(center, 3.5, colors.ansi[1]);
+        }
+        if !response.clicked() {
             return;
         }
         let running = self.model.workspaces.iter().flat_map(|w| &w.tabs).any(|t| t.agent);
@@ -627,10 +638,7 @@ impl App {
     fn notices(&mut self, ui: &mut Ui) {
         if let Some((id, at)) = self.close_armed {
             if at.elapsed() < Duration::from_secs(3) && self.sessions.contains_key(&id) {
-                ui.colored_label(
-                    self.style.colors.accent,
-                    "Claude Code が実行中です。閉じるにはもう一度 ⌘W を押してください。",
-                );
+                ui.colored_label(self.style.colors.accent, t!("notice.close_running"));
             } else {
                 self.close_armed = None;
             }

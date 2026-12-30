@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use eframe::egui::Color32;
 use serde::{Deserialize, Deserializer, de::Error};
 
+use crate::i18n::{Language, t};
+
 /// Template written on first use.
 const TEMPLATE: &str = include_str!("config.toml");
 pub const FONT_SIZE: RangeInclusive<f32> = 8.0..=32.0;
@@ -19,11 +21,18 @@ pub const OPACITY: RangeInclusive<f32> = 0.2..=1.0;
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Style {
+    pub general: General,
     pub update: Update,
     pub claude: Claude,
     pub font: Font,
     pub layout: Layout,
     pub colors: Colors,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct General {
+    pub language: Language,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -130,7 +139,7 @@ fn parse_color(s: &str) -> Result<Color32, String> {
         .filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))
         .and_then(|h| u32::from_str_radix(h, 16).ok())
         .map(rgb)
-        .ok_or_else(|| format!("色は \"#rrggbb\" で指定してください: {s:?}"))
+        .ok_or_else(|| t!("error.color", value = format!("{s:?}")))
 }
 
 fn color<'de, D: Deserializer<'de>>(d: D) -> Result<Color32, D::Error> {
@@ -140,7 +149,7 @@ fn color<'de, D: Deserializer<'de>>(d: D) -> Result<Color32, D::Error> {
 fn ansi<'de, D: Deserializer<'de>>(d: D) -> Result<[Color32; 16], D::Error> {
     let list = Vec::<String>::deserialize(d)?;
     let colors = list.iter().map(|s| parse_color(s)).collect::<Result<Vec<_>, _>>().map_err(D::Error::custom)?;
-    colors.try_into().map_err(|_| D::Error::custom(format!("ansi は 16 色必要です ({} 色)", list.len())))
+    colors.try_into().map_err(|_| D::Error::custom(t!("error.ansi", count = list.len())))
 }
 
 pub fn parse(text: &str) -> Result<Style, String> {
@@ -155,7 +164,7 @@ pub fn parse(text: &str) -> Result<Style, String> {
     for (name, value, range) in limits {
         // This also rejects NaN.
         if !range.contains(&value) {
-            return Err(format!("{name} は {} から {} の間にしてください: {value}", range.start(), range.end()));
+            return Err(t!("error.range", name = name, min = range.start(), max = range.end(), value = value));
         }
     }
     Ok(style)
@@ -175,7 +184,7 @@ pub fn read() -> io::Result<String> {
 }
 
 fn create_if_missing() -> io::Result<PathBuf> {
-    let path = path().ok_or_else(|| io::Error::other("HOME が設定されていません"))?;
+    let path = path().ok_or_else(|| io::Error::other(t!("error.no_home")))?;
     fs::create_dir_all(path.parent().unwrap())?;
     match fs::File::create_new(&path) {
         Ok(mut file) => file.write_all(TEMPLATE.as_bytes())?,
@@ -189,7 +198,7 @@ fn create_if_missing() -> io::Result<PathBuf> {
 pub fn open_in_editor() -> io::Result<()> {
     let path = create_if_missing()?;
     let status = std::process::Command::new("/usr/bin/open").arg("-t").arg(&path).status()?;
-    if status.success() { Ok(()) } else { Err(io::Error::other(format!("{} を開けません", path.display()))) }
+    if status.success() { Ok(()) } else { Err(io::Error::other(t!("error.open_file", path = path.display()))) }
 }
 
 /// Saves `style` to the configuration file and returns the new contents.
@@ -210,6 +219,7 @@ fn edit(text: &str, style: &Style) -> Result<String, String> {
     let values = |s: &Style| {
         let c = &s.colors;
         [
+            ("general", "language", Value::from(s.general.language.code())),
             ("update", "auto", Value::from(s.update.auto)),
             ("claude", "resume", Value::from(s.claude.resume)),
             ("font", "family", Value::from(s.font.family.as_str())),
@@ -264,7 +274,7 @@ mod tests {
         let all: Vec<_> = TEMPLATE.lines().map(|l| if is_setting(l) { &l[1..] } else { l }).collect();
         assert_eq!(parse(&all.join("\n")).unwrap(), Style::default());
         let count = |t: &toml::Table| t.values().map(|v| v.as_table().unwrap().len()).sum::<usize>();
-        assert_eq!(count(&all.join("\n").parse().unwrap()), 16);
+        assert_eq!(count(&all.join("\n").parse().unwrap()), 17);
     }
 
     #[test]
@@ -275,6 +285,7 @@ mod tests {
         style.colors.background_opacity = 0.85;
         style.colors.ansi[1] = Color32::RED;
         style.update.auto = false;
+        style.general.language = Language::Ja;
         style.claude.resume = false;
         let text = edit(TEMPLATE, &style).unwrap();
         assert!(text.contains("background_opacity = 0.85\n"), "{text}");

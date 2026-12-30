@@ -20,6 +20,7 @@ wsterm supports macOS only: process detection and font paths depend on it.
 - `src/state.rs`: saves and restores workspaces
 - `src/update.rs`: downloads, verifies and installs new releases
 - `src/settings.rs`: settings window
+- `src/i18n.rs`: text in the user's language, from `locales/*.toml`
 - `src/themes.rs`: color themes offered in the settings
 - `src/style.rs`: reads and edits the configuration file; `src/config.toml` is the template written on first use
 - `src/view.rs`: grid rendering, keyboard, IME and mouse handling
@@ -37,6 +38,12 @@ The icon is `assets/icon.svg`. After editing it, run `scripts/icon.sh` and commi
 wsterm reads the arguments of the PTY's foreground process group (`tcgetpgrp`). It does not use hooks or change any Claude Code settings.
 
 To resume sessions, it reads the session ID from `~/.claude/sessions/<pid>.json`. That file is not a documented interface: if it changes, sessions are no longer resumed, and nothing else breaks.
+
+## Text and languages
+
+Text shown in the app is in `locales/en.toml` and `locales/ja.toml`. Use it with `t!("section.key")`, or `t!("section.key", name = value)` to fill in `{name}`. Tests check that all languages have the same keys and placeholders, and that the source uses every key.
+
+To add a language, add a file in `locales/` and a variant to `Language` in `src/i18n.rs`.
 
 ## Pitfalls
 

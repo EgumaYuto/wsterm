@@ -15,6 +15,7 @@ use eframe::egui::{
 };
 use unicode_width::UnicodeWidthChar;
 
+use crate::i18n::t;
 use crate::input;
 use crate::link::{self, Link};
 use crate::session::{Session, Size};
@@ -69,7 +70,7 @@ pub fn install_fonts(ctx: &egui::Context, family: &str) -> Result<(), String> {
     let ui_fonts = fonts.families.get_mut(&FontFamily::Proportional).unwrap();
     ui_fonts.extend([kanji, symbols].into_iter().flatten());
     ctx.set_fonts(fonts);
-    if found { Ok(()) } else { Err(format!("フォントが見つかりません: {family}")) }
+    if found { Ok(()) } else { Err(t!("error.font", family = family)) }
 }
 
 fn palette(i: usize, style: &style::Colors) -> Color32 {

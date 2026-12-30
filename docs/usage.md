@@ -120,7 +120,7 @@ When you quit and open wsterm again, it restores:
 
 The shells themselves start fresh. Screen contents and scrollback are not kept.
 
-To resume a session, wsterm types `claude --resume` with the session's ID into the new shell. Options you had passed to `claude`, such as `--model`, are not repeated. A session without any messages starts as a new one, and a session whose directory no longer exists is not resumed. To start with plain shells instead, uncheck 起動時に前回の会話を開き直す (Reopen the previous conversations at launch) in the settings, or set `resume = false` under `[claude]`.
+To resume a session, wsterm types `claude --resume` with the session's ID into the new shell. Options you had passed to `claude`, such as `--model`, are not repeated. A session without any messages starts as a new one, and a session whose directory no longer exists is not resumed. To start with plain shells instead, uncheck **Resume sessions at launch** in the settings, or set `resume = false` under `[claude]`.
 
 State is saved about every 0.7 seconds while wsterm runs, and when it quits, to `~/Library/Application Support/wsterm/state.json`. If that file cannot be read, wsterm shows an error, starts with a new workspace and keeps the broken file as `state.json.broken`.
 
@@ -132,11 +132,11 @@ Press ⌘, to open the settings in their own window. Changes show in the termina
 
 The settings have three tabs:
 
-- **外観 (Appearance)**: font, font size, line height, padding, sidebar width and background transparency (0% is opaque; the file stores it as `background_opacity`). The font list shows the monospaced fonts installed on your Mac.
-- **配色 (Colors)**: pick one of the themes, or open 色を個別に変える (Change colors one by one) to set each color, including the 16 ANSI colors. The themes are Catppuccin Mocha (the default), Tokyo Night, Dracula, Nord, Gruvbox Dark, One Dark, Solarized Dark, Solarized Light and Catppuccin Latte.
-- **一般 (General)**: whether to resume Claude Code sessions, the current version and the switch for automatic updates.
+- **Appearance**: font, font size, line height, padding, sidebar width and background transparency (0% is opaque; the file stores it as `background_opacity`). The font list shows the monospaced fonts installed on your Mac.
+- **Colors**: pick one of the themes, or open **Customize colors** to set each color, including the 16 ANSI colors. The themes are Catppuccin Mocha (the default), Tokyo Night, Dracula, Nord, Gruvbox Dark, One Dark, Solarized Dark, Solarized Light and Catppuccin Latte.
+- **General**: the language (English or Japanese), whether to resume Claude Code sessions, the current version and the switch for automatic updates.
 
-At the bottom, すべて既定値に戻す (Reset all to defaults) restores the defaults, and ファイルを開く (Open file) opens the configuration file in your default text editor.
+At the bottom, **Reset to defaults** restores the defaults, and **Open file** opens the configuration file in your default text editor.
 
 ### The configuration file
 
@@ -146,6 +146,7 @@ You can edit it by hand. wsterm checks it about every 0.7 seconds and applies ch
 
 | Key | Default | Allowed values |
 |---|---|---|
+| `[general]` `language` | `"en"` | `"en"` or `"ja"` (Japanese) |
 | `[update]` `auto` | `true` | `true` or `false`. Takes effect the next time wsterm starts |
 | `[claude]` `resume` | `true` | `true` or `false`. Whether to resume Claude Code sessions when restoring workspaces |
 | `[font]` `family` | `"Menlo"` | Any installed font family. Use a monospaced one |
@@ -183,20 +184,20 @@ If the font is not installed, wsterm shows an error and uses Menlo. Japanese cha
 
 When started from `wsterm.app`, wsterm checks [GitHub releases](https://github.com/EgumaYuto/wsterm/releases) when it starts and then every hour. When a newer version is out, it downloads it next to the app in the background and checks its SHA-256 checksum, code signature, bundle ID and version. A failed check is shown as an error, and nothing is replaced.
 
-To check at any other time, click 更新を確認 (Check for updates) at the top right of the window. This also works while automatic updates are off. The button shows whether you have the latest version (最新版です) or that a new one is downloading. Full screen hides the title bar and this button.
+To check at any other time, click **Update** at the top right of the window. This also works while automatic updates are off. It shows whether you are up to date or a new version is downloading. Full screen hides the title bar and this button.
 
-Once the download is ready, the button changes to the new version, such as `0.2.0 に更新`, and the new version is installed when you quit. To update right away, click it. Your workspaces and Claude Code sessions are restored after the restart, but other programs running in the terminals stop. If Claude Code is running, the button asks you to click a second time.
+Once the download is ready, a red dot appears on the button, and the new version is installed when you quit. To update right away, click the button. Your workspaces and Claude Code sessions are restored after the restart, but other programs running in the terminals stop. If Claude Code is running, the button asks you to click a second time.
 
-To turn automatic updates off, uncheck the switch in the 一般 tab, or set `auto = false` under `[update]`, then restart wsterm.
+To turn automatic updates off, uncheck the switch in the **General** tab, or set `auto = false` under `[update]`, then restart wsterm.
 
 ## Troubleshooting
 
 | Problem | What to do |
 |---|---|
 | macOS will not open the app | It is not notarized. Allow it in System Settings → Privacy & Security, or install it with Homebrew or the install script |
-| "wsterm.app を「アプリケーション」フォルダに移動してください" | Move `wsterm.app` out of the Downloads folder, for example to Applications, and open it again |
+| "move wsterm.app to the Applications folder" | Move `wsterm.app` out of the Downloads folder, for example to Applications, and open it again |
 | An error about the configuration file | Fix the mistake it describes in `~/.config/wsterm/config.toml` and save |
-| "フォントが見つかりません" (font not found) | Check the font family name, or pick a font in the settings |
+| "Font not found" | Check the font family name, or pick a font in the settings |
 | Workspaces were not restored | Another copy of wsterm may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken` |
 | A Claude Code session was not resumed | Run `claude --resume` in the tab and pick it from the list. Sessions that ran in wsterm 0.1.5 or earlier were not recorded |
 | A Claude Code tab does not show as an agent | wsterm looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized |
