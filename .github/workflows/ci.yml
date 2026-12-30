@@ -18,6 +18,8 @@ jobs:
   build:
     runs-on: macos-latest
     timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0 # Faster to compile and smaller to cache.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
@@ -25,6 +27,10 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustup default stable
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      # Compiled dependencies take most of the build time. Tags can read only the cache of main.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check that the tag matches the version
         if: github.ref_type == 'tag'
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
