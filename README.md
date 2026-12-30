@@ -128,3 +128,7 @@ The default colors are [Catppuccin Mocha](https://catppuccin.com/). You can also
 ## Development
 
 See [docs/development.md](docs/development.md).
+
+## License
+
+[MIT](LICENSE)
