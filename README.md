@@ -34,11 +34,6 @@ Shells start fresh: screen contents are not kept, and Claude Code is not relaunc
 | ⌘+ / ⌘- | Font size |
 | ⇧Enter | Insert a newline in Claude Code |
 
-## Source layout
+## Development
 
-- `model.rs`: workspace and agent rules
-- `process.rs`: detects Claude Code and the working directory from the foreground process
-- `session.rs`: PTY and terminal emulation (`alacritty_terminal`)
-- `state.rs`: saves and restores workspaces
-- `view.rs`, `input.rs`: rendering and input
-- `app.rs`: sidebar and shortcuts
+See [docs/development.md](docs/development.md).
