@@ -1,11 +1,12 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigestsToSemver"],
-  "description": "When Renovate runs is decided by .github/workflows/renovate.yml",
+  "description": "When Renovate runs is decided by .github/workflows/renovate.yml. Its GitHub App cannot write commit statuses, so the release age status is off",
   "prHourlyLimit": 0,
   "labels": ["dependencies"],
   "minimumReleaseAge": "7 days",
   "internalChecksFilter": "strict",
+  "statusCheckNames": { "minimumReleaseAge": null },
   "platformAutomerge": false,
   "packageRules": [
     {
