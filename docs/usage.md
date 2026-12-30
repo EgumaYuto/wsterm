@@ -1,5 +1,7 @@
 # Using wsterm
 
+English | [日本語](usage.ja.md)
+
 wsterm is a macOS terminal for working alongside Claude Code. It groups your shells into workspaces, notices when Claude Code starts in one of them, and brings everything back the next time you open it.
 
 The [README](../README.md) is a short reference. This guide walks through the same features in more detail.
