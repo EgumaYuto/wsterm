@@ -517,7 +517,8 @@ impl App {
             }
             if let Some(ws) = self.model.workspaces.get(self.model.active) {
                 // Leave room for the window buttons on both sides to keep the name centered.
-                let title = RichText::new(ws.label()).color(self.style.colors.muted);
+                let font = egui::FontId::new(13.0, egui::FontFamily::Name(view::UI_BOLD.into()));
+                let title = RichText::new(ws.label()).font(font).color(self.style.colors.muted);
                 ui.put(rect.shrink2(vec2(80.0, 0.0)), egui::Label::new(title).truncate().selectable(false));
             }
         });

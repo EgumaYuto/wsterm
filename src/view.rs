@@ -18,6 +18,9 @@ use crate::input;
 use crate::session::{Session, Size};
 use crate::style::{self, Style};
 
+/// Font family for bold text outside the terminal.
+pub const UI_BOLD: &str = "ui-bold";
+
 /// Loads fonts. If `family` is not installed, uses Menlo and returns an error.
 pub fn install_fonts(ctx: &egui::Context, family: &str) -> Result<(), String> {
     let mut fonts = egui::FontDefinitions::default();
@@ -52,6 +55,11 @@ pub fn install_fonts(ctx: &egui::Context, family: &str) -> Result<(), String> {
     }
     let found = family == "Menlo" || custom.is_some();
 
+    // egui's own UI font has no bold weight. Hiragino covers both Latin and Japanese.
+    let mut ui_bold = fonts.families[&FontFamily::Proportional].clone();
+    ui_bold.splice(0..0, kanji_bold.clone());
+    ui_bold.extend(symbols.clone());
+    fonts.families.insert(FontFamily::Name(UI_BOLD.into()), ui_bold);
     mono.splice(0..0, [custom, menlo, kanji.clone(), symbols.clone()].into_iter().flatten());
     bold_list.splice(0..0, [custom_bold, menlo_bold, kanji_bold, symbols.clone()].into_iter().flatten());
     fonts.families.insert(FontFamily::Monospace, mono);
