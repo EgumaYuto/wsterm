@@ -1,0 +1,47 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigestsToSemver"],
+  "description": "When Renovate runs is decided by .github/workflows/renovate.yml",
+  "prHourlyLimit": 0,
+  "labels": ["dependencies"],
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
+  "platformAutomerge": false,
+  "packageRules": [
+    {
+      "description": "Merge compatible crate updates once CI passes",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchCurrentVersion": "!/^0/",
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "description": "Minor versions of 0.x crates can break, so merge only patches",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["patch"],
+      "matchCurrentVersion": "/^0/",
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "description": "CI cannot check rendering or input, so a person reviews these",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["alacritty_terminal", "eframe", "fontdb"],
+      "automerge": false
+    },
+    {
+      "description": "Actions handle tokens and releases, so a person reviews them",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "automerge": false
+    }
+  ],
+  "lockFileMaintenance": {
+    "description": "Updates indirect dependencies monthly. minimumReleaseAge does not work here, so a person reviews it",
+    "enabled": true,
+    "automerge": false,
+    "minimumReleaseAge": null,
+    "schedule": ["* * 1-7 * *"]
+  }
+}

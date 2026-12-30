@@ -1,0 +1,63 @@
+name: Renovate
+
+# Runs Renovate with a token from a private GitHub App instead of the hosted app.
+on:
+  schedule:
+    - cron: "0 21 * * 0" # Mondays 6:00 JST
+  # Renovate merges only while it runs, so run it again when CI passes on one of its PRs.
+  # This uses the workflow on main and never checks out the PR.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: ["renovate/**"]
+  # Apply checkboxes ticked on the Dependency Dashboard right away.
+  issues:
+    types: [edited]
+  workflow_dispatch:
+    inputs:
+      log_level:
+        description: Log level
+        type: choice
+        options: [info, debug]
+        default: info
+
+permissions:
+  contents: read
+
+concurrency:
+  group: renovate
+  cancel-in-progress: false
+
+jobs:
+  renovate:
+    # The repository is public: ignore forks, and issues that Renovate did not open.
+    if: >-
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_repository.full_name == github.repository)) &&
+      (github.event_name != 'issues' ||
+        (github.event.issue.title == 'Dependency Dashboard' &&
+         github.event.issue.user.type == 'Bot' &&
+         github.event.sender.type != 'Bot'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RENOVATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+      - uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          renovate-image: ghcr.io/renovatebot/renovate:45.17.1@sha256:036709d766e66f91e64e20dceea946bcdfc80db3236c19efadaa3ff4cfb40194
+        env:
+          LOG_LEVEL: ${{ inputs.log_level || 'info' }}
+          RENOVATE_PLATFORM: github
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_AUTODISCOVER: "false"
+          RENOVATE_ONBOARDING: "false"
+          RENOVATE_REQUIRE_CONFIG: required
+          RENOVATE_PLATFORM_COMMIT: enabled
