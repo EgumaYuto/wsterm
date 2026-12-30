@@ -10,9 +10,10 @@ use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{TermMode, point_to_viewport, viewport_to_point};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use eframe::egui::{
-    self, Align2, Color32, Event, EventFilter, FontFamily, FontId, IMEPurpose, ImeEvent, Pos2, Rect, Sense, Stroke,
+    self, Align2, Color32, Event, EventFilter, FontFamily, FontId, IMEPurpose, ImeEvent, Rect, Sense, Stroke,
     StrokeKind, Ui, Vec2, output::IMEOutput, vec2,
 };
+use unicode_width::UnicodeWidthChar;
 
 use crate::input;
 use crate::link::{self, Link};
@@ -125,6 +126,19 @@ fn resolve(color: Color, colors: &Colors, style: &style::Colors) -> Color32 {
         Color::Indexed(i) => indexed(i as usize, colors, style),
         Color::Named(n) => indexed(n as usize, colors, style),
     }
+}
+
+/// Splits text into characters with their combining marks, and the number of columns each takes.
+fn clusters(text: &str) -> Vec<(String, usize)> {
+    let mut clusters: Vec<(String, usize)> = Vec::new();
+    for c in text.chars() {
+        match (c.width().unwrap_or(0), clusters.last_mut()) {
+            (0, Some((last, _))) => last.push(c),
+            (0, None) => {}
+            (width, _) => clusters.push((c.into(), width)),
+        }
+    }
+    clusters
 }
 
 #[derive(Default)]
@@ -398,7 +412,7 @@ impl TermView {
         let cursor_shape = content.cursor.shape;
         drop(term);
 
-        for (rect, text, is_bold, color) in texts {
+        let draw = |rect: Rect, text: String, is_bold: bool, color: Color32| {
             let font = if is_bold { &bold } else { &regular };
             let (pos, align) = if text.is_ascii() {
                 (rect.left_top(), Align2::LEFT_TOP)
@@ -406,6 +420,9 @@ impl TermView {
                 (rect.center_top(), Align2::CENTER_TOP)
             };
             painter.text(pos + vec2(0.0, text_y), align, text, font.clone(), color);
+        };
+        for (rect, text, is_bold, color) in texts {
+            draw(rect, text, is_bold, color);
         }
 
         let Some(at) = cursor_at else { return Rect::from_min_size(area.left_bottom(), Vec2::ZERO) };
@@ -422,12 +439,18 @@ impl TermView {
         if self.preedit.is_empty() {
             return cursor;
         }
-        let galley = painter.layout_no_wrap(self.preedit.clone(), regular, style.foreground);
-        let x = cursor.left().min(area.right() - galley.size().x).max(area.left());
-        let rect = Rect::from_min_size(Pos2::new(x, cursor.top()), vec2(galley.size().x, cell.y));
+        // Use the grid's spacing, so that the text does not move when it is committed.
+        let clusters = clusters(&self.preedit);
+        let columns: usize = clusters.iter().map(|(_, width)| width).sum();
+        let start = at.column.0.min(session.size.cols.saturating_sub(columns));
+        let rect = rect_at(at.line, start, columns);
         painter.rect_filled(rect, 0.0, style.selection);
         painter.hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, style.foreground));
-        painter.galley(rect.min + vec2(0.0, text_y), galley, style.foreground);
+        let mut column = start;
+        for (text, width) in clusters {
+            draw(rect_at(at.line, column, width), text, false, style.foreground);
+            column += width;
+        }
         rect
     }
 }
@@ -435,9 +458,19 @@ impl TermView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::{Modifiers, PointerButton, pos2};
+    use eframe::egui::{Modifiers, PointerButton, Pos2, pos2};
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn composed_text_follows_the_grid() {
+        let widths = |s| clusters(s).into_iter().map(|(_, w)| w).collect::<Vec<_>>();
+        assert_eq!(widths("日本go"), [2, 2, 1, 1]);
+        assert_eq!(widths("ｶﾅ、"), [1, 1, 2]);
+        // A combining dakuten stays with its character.
+        assert_eq!(clusters("か\u{3099}き"), [("か\u{3099}".into(), 2), ("き".into(), 2)]);
+        assert!(clusters("").is_empty());
+    }
 
     /// Clicks a URL printed by a real shell, without a window.
     #[test]
