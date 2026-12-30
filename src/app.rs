@@ -15,6 +15,7 @@ use crate::process;
 use crate::session::{Session, Size};
 use crate::state::{State, Store};
 use crate::style::{self, Style};
+use crate::update::{self, Update};
 use crate::view::{self, TermView};
 
 const POLL: Duration = Duration::from_millis(700);
@@ -53,6 +54,9 @@ pub struct App {
     zoom: f32,
     /// None if another wsterm is using the state; then nothing is restored or saved.
     store: Option<Store>,
+    update_rx: Option<mpsc::Receiver<Result<Update, String>>>,
+    update: Option<Update>,
+    relaunch: bool,
 }
 
 impl App {
@@ -76,10 +80,18 @@ impl App {
             config_error: None,
             zoom: 0.0,
             store: None,
+            update_rx: None,
+            update: None,
+            relaunch: false,
         };
         app.apply_style(&cc.egui_ctx, Style::default(), true);
         app.reload_config(&cc.egui_ctx);
         app.restore(&cc.egui_ctx);
+        // Only the instance that owns the state updates, so that two never replace the app at once.
+        if app.style.update.auto && app.store.is_some() {
+            let wake = cc.egui_ctx.clone();
+            app.update_rx = update::start(move || wake.request_repaint());
+        }
         if !app.model.workspaces.is_empty() {
             return app;
         }
@@ -454,6 +466,21 @@ impl App {
                 self.close_armed = None;
             }
         }
+        if let Some(update) = &self.update {
+            ui.horizontal(|ui| {
+                let running = self.model.workspaces.iter().flat_map(|w| &w.tabs).any(|t| t.agent);
+                ui.colored_label(
+                    self.style.colors.accent,
+                    format!("wsterm {} をダウンロードしました。終了時に更新します。", update.version),
+                );
+                let label =
+                    if running { "Claude Code を終了して今すぐ更新" } else { "再起動して更新" };
+                if ui.small_button(label).clicked() {
+                    self.relaunch = true;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        }
         if let Some(error) = &self.config_error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
@@ -514,6 +541,11 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events(ctx);
+        match self.update_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            Some(Ok(update)) => self.update = Some(update),
+            Some(Err(e)) => self.error = Some(format!("更新できませんでした: {e}")),
+            None => {}
+        }
         if self.last_poll.elapsed() >= POLL {
             self.last_poll = Instant::now();
             self.reload_config(ctx);
@@ -533,6 +565,16 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         self.poll_processes();
         self.save();
+        if let Some(update) = self.update.take() {
+            if let Err(e) = update.install() {
+                eprintln!("update failed: {e}");
+            }
+            if self.relaunch
+                && let Err(e) = update.relaunch_after_exit()
+            {
+                eprintln!("relaunch failed: {e}");
+            }
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {

@@ -5,6 +5,7 @@ mod process;
 mod session;
 mod state;
 mod style;
+mod update;
 mod view;
 
 use eframe::egui;

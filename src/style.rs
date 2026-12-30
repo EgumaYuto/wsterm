@@ -15,9 +15,16 @@ pub const FONT_SIZE: RangeInclusive<f32> = 8.0..=32.0;
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Style {
+    pub update: Update,
     pub font: Font,
     pub layout: Layout,
     pub colors: Colors,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Update {
+    pub auto: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -56,6 +63,12 @@ pub struct Colors {
     pub muted: Color32,
     #[serde(deserialize_with = "ansi")]
     pub ansi: [Color32; 16],
+}
+
+impl Default for Update {
+    fn default() -> Self {
+        Self { auto: true }
+    }
 }
 
 impl Default for Font {
@@ -169,7 +182,7 @@ mod tests {
         let all: Vec<_> = TEMPLATE.lines().map(|l| if is_setting(l) { &l[1..] } else { l }).collect();
         assert_eq!(parse(&all.join("\n")).unwrap(), Style::default());
         let count = |t: &toml::Table| t.values().map(|v| v.as_table().unwrap().len()).sum::<usize>();
-        assert_eq!(count(&all.join("\n").parse().unwrap()), 14);
+        assert_eq!(count(&all.join("\n").parse().unwrap()), 15);
     }
 
     #[test]

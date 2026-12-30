@@ -21,6 +21,12 @@ Shells start fresh: screen contents are not kept, and Claude Code is not relaunc
 - State is stored in `~/Library/Application Support/wsterm/state.json`.
 - If several instances are running, only the first one restores and saves state.
 
+## Updates
+
+When started from `wsterm.app`, wsterm checks [GitHub releases](https://github.com/EgumaYuto/wsterm/releases) at launch and every hour. It downloads and verifies a new version in the background, then installs it when you quit. To update right away, click the button in the notice; your workspaces are restored, but running programs stop.
+
+To turn this off, set `auto = false` under `[update]` in the configuration file and restart wsterm.
+
 ## Configuration
 
 Press ⌘, to open `~/.config/wsterm/config.toml`. The file is created on first use and lists every setting with its default. Changes apply when you save.

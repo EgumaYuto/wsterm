@@ -18,6 +18,7 @@ wsterm supports macOS only: process detection and font paths depend on it.
 - `src/process.rs`: detects Claude Code and the working directory from the foreground process
 - `src/session.rs`: PTY and terminal emulation (`alacritty_terminal`); one `Session` per shell
 - `src/state.rs`: saves and restores workspaces
+- `src/update.rs`: downloads, verifies and installs new releases
 - `src/style.rs`: reads the configuration file; `src/config.toml` is the template written on first use
 - `src/view.rs`: grid rendering, keyboard, IME and mouse handling
 - `src/input.rs`: converts keys and pasted text to bytes
@@ -43,6 +44,8 @@ mise exec -- scripts/bundle.sh
 This writes `dist/wsterm.app` and a zip for the current architecture. CI does the same for every push to `main`, as a universal binary for Apple silicon and Intel; download it from the `wsterm-macos` artifact of the run.
 
 To publish a release, set `version` in `Cargo.toml`, commit it together with the updated `Cargo.lock`, and push a matching tag such as `v0.1.0`. CI attaches the zip to a GitHub release.
+
+Installed copies update themselves from the latest release. They expect a `vX.Y.Z` tag and a zip named `*-macos-universal.zip`, and check its SHA-256 digest from the GitHub API, its code signature, bundle ID and version. The signature is ad-hoc, so these checks catch corruption but trust whoever can publish releases. `cargo run` never updates.
 
 The app has an ad-hoc signature only. It is not notarized, which would need an Apple Developer account.
 
