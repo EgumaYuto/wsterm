@@ -2,7 +2,56 @@
 
 A macOS terminal for working alongside Claude Code.
 
+## Install
+
+wsterm runs on macOS 11 or later, on Apple silicon and Intel.
+
+With [Homebrew](https://brew.sh/):
+
 ```sh
+brew tap EgumaYuto/wsterm https://github.com/EgumaYuto/wsterm
+brew install --cask egumayuto/wsterm/wsterm
+open -a wsterm
+```
+
+Without Homebrew:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/EgumaYuto/wsterm/main/install.sh | sh
+open -a wsterm
+```
+
+The [script](install.sh) downloads the latest release, checks its checksum and signature, and puts `wsterm.app` in `/Applications` (or `~/Applications` if that is not writable). Run it again to update by hand. To install somewhere else, set `WSTERM_DIR`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/EgumaYuto/wsterm/main/install.sh | WSTERM_DIR="$HOME/Apps" sh
+```
+
+You can also download the zip from [releases](https://github.com/EgumaYuto/wsterm/releases). The app is not notarized, so macOS blocks a copy downloaded with a browser until you allow it in System Settings > Privacy & Security.
+
+### Uninstall
+
+With Homebrew, `--zap` also removes the saved state and configuration:
+
+```sh
+brew uninstall --cask --zap egumayuto/wsterm/wsterm
+brew untap egumayuto/wsterm
+```
+
+Otherwise, quit wsterm, then remove the app, its saved state and its configuration. `~/.wsterm/ws` may contain your own files, so check it before you delete it.
+
+```sh
+rm -r /Applications/wsterm.app
+rm -r ~/Library/Application\ Support/wsterm ~/.config/wsterm
+```
+
+### Build from source
+
+With [mise](https://mise.jdx.dev/) installed:
+
+```sh
+git clone https://github.com/EgumaYuto/wsterm
+cd wsterm
 mise install
 mise exec -- cargo run --release
 ```

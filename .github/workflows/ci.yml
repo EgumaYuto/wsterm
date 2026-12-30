@@ -62,3 +62,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: main
+      - name: Point the Homebrew cask at this release
+        working-directory: main
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          sum=$(sha256sum "../dist/wsterm-$version-macos-universal.zip" | cut -d ' ' -f 1)
+          sed -i -E "s/^  version \".*\"/  version \"$version\"/; s/^  sha256 \".*\"/  sha256 \"$sum\"/" Casks/wsterm.rb
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Update the cask to $version"
+          # main may have moved since the checkout.
+          git pull --rebase && git push

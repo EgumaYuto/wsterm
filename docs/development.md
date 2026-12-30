@@ -45,7 +45,7 @@ mise exec -- scripts/bundle.sh
 
 This writes `dist/wsterm.app` and a zip for the current architecture. CI does the same for every push to `main`, as a universal binary for Apple silicon and Intel; download it from the `wsterm-macos` artifact of the run.
 
-To publish a release, set `version` in `Cargo.toml`, commit it together with the updated `Cargo.lock`, and push a matching tag such as `v0.1.0`. CI attaches the zip to a GitHub release.
+To publish a release, set `version` in `Cargo.toml`, commit it together with the updated `Cargo.lock`, and push a matching tag such as `v0.1.0`. CI attaches the zip to a GitHub release and points `Casks/wsterm.rb` at it on `main`.
 
 Installed copies update themselves from the latest release. They expect a `vX.Y.Z` tag and a zip named `*-macos-universal.zip`, and check its SHA-256 digest from the GitHub API, its code signature, bundle ID and version. The signature is ad-hoc, so these checks catch corruption but trust whoever can publish releases. `cargo run` never updates.
 
