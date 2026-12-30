@@ -1,9 +1,13 @@
 //! Workspace and agent state. Independent of the UI and the PTY.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 pub type TermId = u64;
 pub type WsId = u64;
+
+/// How long a restored tab waits for Claude Code to start.
+const RESUME_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Default)]
 pub struct Tab {
@@ -16,11 +20,27 @@ pub struct Tab {
     pub title: String,
     /// Last known working directory.
     pub cwd: Option<PathBuf>,
+    /// Claude Code session running in this tab.
+    pub session: Option<String>,
+    /// When wsterm started resuming `session`. None once it runs.
+    pub resuming: Option<Instant>,
 }
 
 impl Tab {
     fn new(id: TermId) -> Self {
         Self { id, ..Default::default() }
+    }
+
+    /// Records what runs in the foreground. `session` is the Claude Code session, if known.
+    pub fn set_session(&mut self, session: Option<String>) {
+        if self.agent {
+            self.resuming = None;
+            // The session can be unknown for a moment, such as right after Claude Code starts.
+            self.session = session.or(self.session.take());
+        } else if self.resuming.is_none_or(|at| at.elapsed() > RESUME_TIMEOUT) {
+            self.resuming = None;
+            self.session = None;
+        }
     }
 
     pub fn agent_label(&self) -> &str {
@@ -118,11 +138,13 @@ impl Model {
     ///
     /// If the terminal shares its workspace with other tabs, it moves to a new
     /// workspace of its own. If it is alone, it keeps the current workspace.
+    /// A resumed agent also stays, because the user had it there.
     pub fn set_agent(&mut self, id: TermId, running: bool, auto_name: &str) {
         let Some((w, t)) = self.find(id) else { return };
         let started = running && !self.workspaces[w].tabs[t].agent;
         self.workspaces[w].tabs[t].agent = running;
-        if !started || self.workspaces[w].tabs.len() == 1 {
+        let resumed = self.workspaces[w].tabs[t].resuming.is_some();
+        if !started || resumed || self.workspaces[w].tabs.len() == 1 {
             return;
         }
         let was_active = self.active_term() == Some(id);
@@ -231,6 +253,31 @@ mod tests {
         // Repeated notifications while it runs do not add workspaces.
         m.set_agent(2, true, "repo");
         assert_eq!(m.workspaces.len(), 3);
+    }
+
+    #[test]
+    fn resumed_agent_stays_in_its_workspace() {
+        let mut m = Model::default();
+        m.open_in_new_workspace(1, "a");
+        m.open_in_active(2);
+        let tab = m.tab_mut(1).unwrap();
+        (tab.session, tab.resuming) = (Some("s1".into()), Some(Instant::now()));
+        // The shell is still starting.
+        m.set_agent(1, false, "a");
+        m.tab_mut(1).unwrap().set_session(None);
+        assert_eq!(m.tab_mut(1).unwrap().session.as_deref(), Some("s1"));
+
+        m.set_agent(1, true, "a");
+        m.tab_mut(1).unwrap().set_session(None);
+        assert_eq!(ids(&m), [vec![1, 2]]);
+        assert_eq!(m.tab_mut(1).unwrap().session.as_deref(), Some("s1"));
+        // /clear starts another session in the same process.
+        m.tab_mut(1).unwrap().set_session(Some("s2".into()));
+        assert_eq!(m.tab_mut(1).unwrap().session.as_deref(), Some("s2"));
+
+        m.set_agent(1, false, "a");
+        m.tab_mut(1).unwrap().set_session(None);
+        assert_eq!(m.tab_mut(1).unwrap().session, None);
     }
 
     #[test]

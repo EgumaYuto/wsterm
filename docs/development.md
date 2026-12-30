@@ -36,6 +36,8 @@ The icon is `assets/icon.svg`. After editing it, run `scripts/icon.sh` and commi
 
 wsterm reads the arguments of the PTY's foreground process group (`tcgetpgrp`). It does not use hooks or change any Claude Code settings.
 
+To resume sessions, it reads the session ID from `~/.claude/sessions/<pid>.json`. That file is not a documented interface: if it changes, sessions are no longer resumed, and nothing else breaks.
+
 ## Pitfalls
 
 - In `App::ui`, decide `focused` before drawing the sidebar. Otherwise the Enter that confirms a rename also reaches the terminal in the same frame.

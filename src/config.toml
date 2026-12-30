@@ -5,6 +5,10 @@
 # Download new versions in the background and install them when wsterm quits.
 #auto = true
 
+[claude]
+# Resume Claude Code sessions when wsterm restores workspaces.
+#resume = true
+
 [font]
 # Any installed font family. Use a monospaced one.
 #family = "Menlo"
