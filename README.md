@@ -92,7 +92,7 @@ To turn this off, set `auto = false` under `[update]` in the configuration file 
 
 ## Configuration
 
-Press ⌘, to open the settings, where you can pick a theme, font and layout. Changes show immediately and are saved to `~/.config/wsterm/config.toml`.
+Press ⌘, to open the settings window, where you can pick a theme, font and layout. Changes show immediately and are saved to `~/.config/wsterm/config.toml`.
 
 You can also edit that file by hand, with the button in the settings or any editor. It lists every setting with its default, and changes apply when you save. The settings keep your comments.
 
@@ -127,7 +127,7 @@ The default colors are [Catppuccin Mocha](https://catppuccin.com/). You can also
 | ⇧⌘R / double-click | Rename the agent |
 | ⌘1–9, ⇧⌘[ / ⇧⌘] | Switch workspaces |
 | ⌘+ / ⌘- / ⌘0 | Increase / decrease / reset the font size |
-| ⌘, | Open or close the settings |
+| ⌘, | Open the settings |
 | ⇧Enter | Insert a newline in Claude Code |
 
 ## Development

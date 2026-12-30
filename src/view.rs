@@ -95,6 +95,30 @@ pub fn indexed(i: usize, colors: &Colors, style: &style::Colors) -> Color32 {
     }
 }
 
+/// Paints the title bar, because macOS leaves it unpainted in windows of a transparent app.
+/// The window needs a full-size content view.
+pub fn title_bar(ui: &mut Ui, title: &str, fill: Color32, text: Color32) {
+    /// Height of the macOS title bar.
+    const HEIGHT: f32 = 28.0;
+    if ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+        return;
+    }
+    let frame = egui::Frame::new().fill(fill);
+    egui::Panel::top("title_bar").exact_size(HEIGHT).frame(frame).show_separator_line(false).show(ui, |ui| {
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        if response.double_clicked() {
+            let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        } else if response.drag_started() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        // Leave room for the window buttons on both sides to keep the title centered.
+        let font = FontId::new(13.0, egui::FontFamily::Name(UI_BOLD.into()));
+        let title = egui::RichText::new(title).font(font).color(text);
+        ui.put(rect.shrink2(vec2(80.0, 0.0)), egui::Label::new(title).truncate().selectable(false));
+    });
+}
+
 fn resolve(color: Color, colors: &Colors, style: &style::Colors) -> Color32 {
     match color {
         Color::Spec(Rgb { r, g, b }) => Color32::from_rgb(r, g, b),

@@ -128,11 +128,11 @@ You can run several copies of wsterm at once, but only the first one restores an
 
 ## Settings
 
-Press ⌘, to open the settings next to the terminal. Changes show immediately, so the terminal works as a preview. Press ⌘,, ⌘W or Esc, or click 閉じる (Close), to close them.
+Press ⌘, to open the settings in their own window. Changes show in the terminal immediately, and you can keep using the terminal while the settings are open. Pressing ⌘, in the terminal again brings the settings to the front. To close them, press ⌘,, ⌘W or Esc in the settings window, or use its close button.
 
 The settings have three tabs:
 
-- **外観 (Appearance)**: font, font size, line height, padding, sidebar width and background opacity. The font list shows the monospaced fonts installed on your Mac.
+- **外観 (Appearance)**: font, font size, line height, padding, sidebar width and background transparency (0% is opaque; the file stores it as `background_opacity`). The font list shows the monospaced fonts installed on your Mac.
 - **配色 (Colors)**: pick one of the themes, or open 色を個別に変える (Change colors one by one) to set each color, including the 16 ANSI colors. The themes are Catppuccin Mocha (the default), Tokyo Night, Dracula, Nord, Gruvbox Dark, One Dark, Solarized Dark, Solarized Light and Catppuccin Latte.
 - **一般 (General)**: whether to resume Claude Code sessions, the current version and the switch for automatic updates.
 

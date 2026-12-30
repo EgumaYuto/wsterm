@@ -1,16 +1,18 @@
-//! Settings panel. It edits a `Style`; `App` applies and saves the result.
+//! Settings window. It edits a `Style`; `App` applies and saves the result.
 
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, FontId, Key, KeyboardShortcut, Layout, Modifiers, RichText, Sense,
+    Stroke, StrokeKind, Ui, pos2, vec2,
 };
 
 use crate::style::{self, Colors, Style};
 use crate::themes::{THEMES, Theme};
+use crate::view;
 
-const WIDTH: f32 = 340.0;
+pub const SIZE: [f32; 2] = [400.0, 560.0];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -28,6 +30,8 @@ pub struct Settings {
 #[derive(Default)]
 pub struct Response {
     pub changed: bool,
+    /// The mouse button is down, so a slider or color may still be changing.
+    pub dragging: bool,
     pub open_file: bool,
     pub close: bool,
 }
@@ -42,21 +46,18 @@ impl Settings {
         Self { families: families.filter(|n| !n.starts_with('.')).collect(), tab: Tab::Appearance }
     }
 
-    /// Docks to the right of the terminal, which stays visible as a live preview.
+    /// Fills the settings window. The terminal stays visible in its own window as a live preview.
     /// `editable` is false while the file has a mistake, so that saving cannot damage it.
     pub fn show(&mut self, ui: &mut Ui, style: &mut Style, editable: bool) -> Response {
         let mut response = Response::default();
         let before = style.clone();
-        let frame = egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(16.0);
-        egui::Panel::right("settings").exact_size(WIDTH).resizable(false).frame(frame).show(ui, |ui| {
+        let popup_open = egui::Popup::is_any_open(ui.ctx());
+        let fill = ui.visuals().window_fill;
+        view::title_bar(ui, "設定", fill, style.colors.muted);
+        let frame = egui::Frame::new().fill(fill).inner_margin(16.0);
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
             ui.spacing_mut().button_padding = vec2(10.0, 5.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("設定").size(18.0).strong());
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    response.close = ui.button("閉じる").on_hover_text("⌘, または Esc").clicked();
-                });
-            });
             self.tabs(ui);
             ui.add_space(4.0);
 
@@ -85,6 +86,13 @@ impl Settings {
             });
         });
         response.changed = *style != before;
+        response.dragging = ui.input(|i| i.pointer.any_down());
+        let hit = |m, k| ui.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
+        response.close = ui.input(|i| i.viewport().close_requested())
+            || hit(Modifiers::COMMAND, Key::Comma)
+            || hit(Modifiers::COMMAND, Key::W)
+            // Esc closes an open list of fonts or color picker first.
+            || (!popup_open && hit(Modifiers::NONE, Key::Escape));
         response
     }
 
@@ -116,7 +124,9 @@ impl Settings {
         section(ui, "ウィンドウ");
         slider(ui, "余白", &mut style.layout.padding, style::PADDING, 1.0);
         slider(ui, "サイドバーの幅", &mut style.layout.sidebar_width, style::SIDEBAR_WIDTH, 10.0);
-        slider(ui, "背景の不透明度", &mut style.colors.background_opacity, style::OPACITY, 0.05);
+
+        section(ui, "背景");
+        transparency(ui, &mut style.colors.background_opacity);
     }
 }
 
@@ -218,6 +228,17 @@ fn slider(ui: &mut Ui, label: &str, value: &mut f32, range: RangeInclusive<f32>,
         ui.add_sized([50.0, 24.0], egui::DragValue::new(value).range(range.clone()).speed(speed).max_decimals(2));
         ui.add(egui::Slider::new(value, range).step_by(step).show_value(false).trailing_fill(true));
     });
+}
+
+/// Shows the opacity as a transparency in percent, which is easier to understand.
+fn transparency(ui: &mut Ui, opacity: &mut f32) {
+    let percent = |opacity: f32| ((1.0 - opacity) * 100.0).round();
+    let before = percent(*opacity);
+    let mut value = before;
+    slider(ui, "透明度 (%)", &mut value, percent(*style::OPACITY.end())..=percent(*style::OPACITY.start()), 1.0);
+    if value != before {
+        *opacity = (100.0 - value.round()) / 100.0;
+    }
 }
 
 fn color(ui: &mut Ui, value: &mut Color32) {
