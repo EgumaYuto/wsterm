@@ -53,7 +53,7 @@ impl Settings {
         let before = style.clone();
         let popup_open = egui::Popup::is_any_open(ui.ctx());
         let fill = ui.visuals().window_fill;
-        view::title_bar(ui, "設定", fill, style.colors.muted);
+        view::title_bar(ui, "設定", fill, style.colors.muted, |_| {});
         let frame = egui::Frame::new().fill(fill).inner_margin(16.0);
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 10.0);

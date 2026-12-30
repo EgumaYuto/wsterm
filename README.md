@@ -86,7 +86,7 @@ Claude Code sessions that were running when wsterm quit are resumed in the same 
 
 ## Updates
 
-When started from `wsterm.app`, wsterm checks [GitHub releases](https://github.com/EgumaYuto/wsterm/releases) at launch and every hour. It downloads and verifies a new version in the background, then installs it when you quit. To update right away, click the button in the notice; your workspaces and Claude Code sessions are restored, but other running programs stop.
+When started from `wsterm.app`, wsterm checks [GitHub releases](https://github.com/EgumaYuto/wsterm/releases) at launch and every hour. It downloads and verifies a new version in the background, then installs it when you quit. To check at any time, click 更新を確認 at the top right of the window. When a new version is ready, that button updates right away; your workspaces and Claude Code sessions are restored, but other running programs stop.
 
 To turn this off, set `auto = false` under `[update]` in the configuration file and restart wsterm.
 

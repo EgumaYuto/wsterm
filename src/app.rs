@@ -16,7 +16,7 @@ use crate::session::{Session, Size};
 use crate::settings::{self, Settings};
 use crate::state::{State, Store};
 use crate::style::{self, Style};
-use crate::update::{self, Update};
+use crate::update::{self, Update, Updater};
 use crate::view::{self, TermView};
 
 const POLL: Duration = Duration::from_millis(700);
@@ -29,6 +29,15 @@ fn settings_id() -> egui::ViewportId {
 enum Target {
     Workspace(WsId),
     Agent(TermId),
+}
+
+/// What the update button shows.
+enum UpdateState {
+    Idle,
+    Checking,
+    UpToDate(Instant),
+    Downloading(String),
+    Ready(Update),
 }
 
 struct Rename {
@@ -62,8 +71,13 @@ pub struct App {
     zoom: f32,
     /// None if another wsterm is using the state; then nothing is restored or saved.
     store: Option<Store>,
-    update_rx: Option<mpsc::Receiver<Result<Update, String>>>,
-    update: Option<Update>,
+    /// None if this instance cannot update the app.
+    updater: Option<Updater>,
+    update: UpdateState,
+    /// The user asked for the check in progress, so report it if it fails.
+    check_requested: bool,
+    /// When the user asked to update while an agent was running. A second click updates.
+    update_armed: Option<Instant>,
     relaunch: bool,
 }
 
@@ -91,17 +105,19 @@ impl App {
             unsaved_style: false,
             zoom: 0.0,
             store: None,
-            update_rx: None,
-            update: None,
+            updater: None,
+            update: UpdateState::Idle,
+            check_requested: false,
+            update_armed: None,
             relaunch: false,
         };
         app.apply_style(&cc.egui_ctx, Style::default(), true);
         app.reload_config(&cc.egui_ctx);
         app.restore(&cc.egui_ctx);
         // Only the instance that owns the state updates, so that two never replace the app at once.
-        if app.style.update.auto && app.store.is_some() {
+        if app.store.is_some() {
             let wake = cc.egui_ctx.clone();
-            app.update_rx = update::start(move || wake.request_repaint());
+            app.updater = Updater::start(app.style.update.auto, move || wake.request_repaint());
         }
         if !app.model.workspaces.is_empty() {
             return app;
@@ -544,6 +560,70 @@ impl App {
     }
 
     /// Paints the title bar behind the window buttons and shows the workspace name in it.
+    fn handle_updates(&mut self) {
+        let Some(updater) = &self.updater else { return };
+        while let Ok(event) = updater.events.try_recv() {
+            self.update = match event {
+                update::Event::Checking => UpdateState::Checking,
+                update::Event::UpToDate => UpdateState::UpToDate(Instant::now()),
+                update::Event::Downloading(version) => UpdateState::Downloading(version),
+                update::Event::Ready(update) => UpdateState::Ready(update),
+                update::Event::CheckFailed(e) => {
+                    // Being offline is normal, so report it only if the user asked.
+                    if self.check_requested {
+                        self.error = Some(format!("更新を確認できませんでした: {e}"));
+                    }
+                    UpdateState::Idle
+                }
+                update::Event::DownloadFailed(e) => {
+                    self.error = Some(format!("更新できませんでした: {e}"));
+                    UpdateState::Idle
+                }
+            };
+            self.check_requested &= matches!(self.update, UpdateState::Checking);
+        }
+    }
+
+    fn update_button(&mut self, ui: &mut Ui) {
+        const SHOWN: Duration = Duration::from_secs(5);
+        let Some(updater) = &self.updater else { return };
+        let armed = self.update_armed.is_some_and(|at| at.elapsed() < SHOWN);
+        let (label, hint) = match &self.update {
+            UpdateState::Checking => ("確認中…".into(), None),
+            UpdateState::UpToDate(at) if at.elapsed() < SHOWN => ("最新版です".into(), None),
+            UpdateState::Idle | UpdateState::UpToDate(_) => {
+                ("更新を確認".into(), Some(concat!("現在のバージョン: ", env!("CARGO_PKG_VERSION"))))
+            }
+            UpdateState::Downloading(version) => (format!("{version} を取得中…"), None),
+            UpdateState::Ready(_) if armed => {
+                ("Claude Code を止めて更新".into(), Some("もう一度クリックすると更新します"))
+            }
+            UpdateState::Ready(update) => {
+                (format!("{} に更新", update.version), Some("再起動して更新します。Workspace は復元されます"))
+            }
+        };
+        let ready = matches!(self.update, UpdateState::Ready(_));
+        let color = if ready { self.style.colors.accent } else { self.style.colors.muted };
+        let text = RichText::new(label).small().color(color);
+        let Some(hint) = hint else {
+            ui.label(text);
+            return;
+        };
+        if !ui.small_button(text).on_hover_text(hint).clicked() {
+            return;
+        }
+        let running = self.model.workspaces.iter().flat_map(|w| &w.tabs).any(|t| t.agent);
+        if !ready {
+            self.check_requested = true;
+            updater.check();
+        } else if running && !armed {
+            self.update_armed = Some(Instant::now());
+        } else {
+            self.relaunch = true;
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
     fn notices(&mut self, ui: &mut Ui) {
         if let Some((id, at)) = self.close_armed {
             if at.elapsed() < Duration::from_secs(3) && self.sessions.contains_key(&id) {
@@ -555,20 +635,9 @@ impl App {
                 self.close_armed = None;
             }
         }
-        if let Some(update) = &self.update {
-            ui.horizontal(|ui| {
-                let running = self.model.workspaces.iter().flat_map(|w| &w.tabs).any(|t| t.agent);
-                ui.colored_label(
-                    self.style.colors.accent,
-                    format!("wsterm {} をダウンロードしました。終了時に更新します。", update.version),
-                );
-                let label =
-                    if running { "Claude Code を終了して今すぐ更新" } else { "再起動して更新" };
-                if ui.small_button(label).clicked() {
-                    self.relaunch = true;
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
+        // The button is in the title bar, which full screen hides.
+        if matches!(self.update, UpdateState::Ready(_)) && ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+            self.update_button(ui);
         }
         if let Some(error) = &self.config_error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -637,11 +706,7 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events(ctx);
-        match self.update_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            Some(Ok(update)) => self.update = Some(update),
-            Some(Err(e)) => self.error = Some(format!("更新できませんでした: {e}")),
-            None => {}
-        }
+        self.handle_updates();
         if self.last_poll.elapsed() >= POLL {
             self.last_poll = Instant::now();
             self.reload_config(ctx);
@@ -664,7 +729,7 @@ impl eframe::App for App {
         }
         self.poll_processes();
         self.save();
-        if let Some(update) = self.update.take() {
+        if let UpdateState::Ready(update) = &self.update {
             if let Err(e) = update.install() {
                 eprintln!("update failed: {e}");
             }
@@ -680,9 +745,9 @@ impl eframe::App for App {
         // Decide this before the sidebar, so the Enter that confirms a name
         // does not reach the terminal in the same frame.
         let focused = self.rename.is_none();
-        let title = self.model.workspaces.get(self.model.active).map_or("", |ws| ws.label());
+        let title = self.model.workspaces.get(self.model.active).map_or_else(String::new, |ws| ws.label().to_owned());
         let fill = ui.visuals().panel_fill;
-        view::title_bar(ui, title, fill, self.style.colors.muted);
+        view::title_bar(ui, &title, fill, self.style.colors.muted, |ui| self.update_button(ui));
         self.settings_window(&ui.ctx().clone());
         // When the configured width changes, forget the width set by dragging.
         let width = self.style.layout.sidebar_width;

@@ -97,8 +97,8 @@ pub fn indexed(i: usize, colors: &Colors, style: &style::Colors) -> Color32 {
 }
 
 /// Paints the title bar, because macOS leaves it unpainted in windows of a transparent app.
-/// The window needs a full-size content view.
-pub fn title_bar(ui: &mut Ui, title: &str, fill: Color32, text: Color32) {
+/// The window needs a full-size content view. `right` adds controls at the right end.
+pub fn title_bar(ui: &mut Ui, title: &str, fill: Color32, text: Color32, right: impl FnOnce(&mut Ui)) {
     /// Height of the macOS title bar.
     const HEIGHT: f32 = 28.0;
     if ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
@@ -113,10 +113,12 @@ pub fn title_bar(ui: &mut Ui, title: &str, fill: Color32, text: Color32) {
         } else if response.drag_started() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
-        // Leave room for the window buttons on both sides to keep the title centered.
+        // Leave the same room on both sides for the window buttons and `right`, to keep the title centered.
         let font = FontId::new(13.0, egui::FontFamily::Name(UI_BOLD.into()));
         let title = egui::RichText::new(title).font(font).color(text);
-        ui.put(rect.shrink2(vec2(80.0, 0.0)), egui::Label::new(title).truncate().selectable(false));
+        ui.put(rect.shrink2(vec2(160.0, 0.0)), egui::Label::new(title).truncate().selectable(false));
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(10.0, 0.0))).layout(layout), right);
     });
 }
 

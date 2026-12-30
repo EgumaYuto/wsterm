@@ -183,7 +183,9 @@ If the font is not installed, wsterm shows an error and uses Menlo. Japanese cha
 
 When started from `wsterm.app`, wsterm checks [GitHub releases](https://github.com/EgumaYuto/wsterm/releases) when it starts and then every hour. When a newer version is out, it downloads it next to the app in the background and checks its SHA-256 checksum, code signature, bundle ID and version. A failed check is shown as an error, and nothing is replaced.
 
-Once the download is ready, a notice shows above the terminal, and the new version is installed when you quit. To update right away, click the button in the notice. Your workspaces and Claude Code sessions are restored after the restart, but other programs running in the terminals stop. If Claude Code is running, the button says so.
+To check at any other time, click 更新を確認 (Check for updates) at the top right of the window. This also works while automatic updates are off. The button shows whether you have the latest version (最新版です) or that a new one is downloading. Full screen hides the title bar and this button.
+
+Once the download is ready, the button changes to the new version, such as `0.2.0 に更新`, and the new version is installed when you quit. To update right away, click it. Your workspaces and Claude Code sessions are restored after the restart, but other programs running in the terminals stop. If Claude Code is running, the button asks you to click a second time.
 
 To turn automatic updates off, uncheck the switch in the 一般 tab, or set `auto = false` under `[update]`, then restart wsterm.
 
