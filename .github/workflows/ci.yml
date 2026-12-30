@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref_type != 'tag'
     runs-on: macos-latest
     timeout-minutes: 30
     env:
@@ -31,13 +32,10 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustup default stable
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      # Compiled dependencies take most of the build time. Tags can read only the cache of main.
+      # Compiled dependencies take most of the build time.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Check that the tag matches the version
-        if: github.ref_type == 'tag'
-        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
@@ -51,17 +49,31 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
+  # Publishes the package that CI built and tested on main, instead of waiting for a macOS runner again.
   release:
     if: github.ref_type == 'tag'
-    needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
+      actions: read
       contents: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: wsterm-macos
-          path: dist
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check that the tag matches the version
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - name: Get the package built on main
+        run: |
+          run=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[].databaseId')
+          if [ -z "$run" ]; then
+            echo "::error::CI has not run on main for this commit. Tag a commit that it has built."
+            exit 1
+          fi
+          # Waits if it is still running, and fails unless it succeeded.
+          gh run watch "$run" --exit-status --interval 30 > /dev/null
+          gh run download "$run" --name wsterm-macos --dir dist
+          test -f "dist/wsterm-${GITHUB_REF_NAME#v}-macos-universal.zip"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: gh release create "$GITHUB_REF_NAME" dist/*.zip --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
