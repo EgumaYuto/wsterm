@@ -20,7 +20,13 @@ fn main() -> eframe::Result {
         }
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 700.0]).with_transparent(true),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1100.0, 700.0])
+            .with_transparent(true)
+            // macOS leaves the title bar of a transparent window unpainted, so `App` paints it.
+            .with_fullsize_content_view(true)
+            .with_titlebar_shown(false)
+            .with_title_shown(false),
         ..Default::default()
     };
     eframe::run_native("wsterm", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))

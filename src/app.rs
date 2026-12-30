@@ -18,6 +18,8 @@ use crate::style::{self, Style};
 use crate::view::{self, TermView};
 
 const POLL: Duration = Duration::from_millis(700);
+/// Height of the macOS title bar.
+const TITLE_BAR: f32 = 28.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
@@ -419,6 +421,28 @@ impl App {
         });
     }
 
+    /// Paints the title bar behind the window buttons and shows the workspace name in it.
+    fn title_bar(&self, ui: &mut Ui) {
+        if ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+            return;
+        }
+        let frame = egui::Frame::new().fill(ui.visuals().panel_fill);
+        egui::Panel::top("title_bar").exact_size(TITLE_BAR).frame(frame).show_separator_line(false).show(ui, |ui| {
+            let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+            if response.double_clicked() {
+                let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+            } else if response.drag_started() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            if let Some(ws) = self.model.workspaces.get(self.model.active) {
+                // Leave room for the window buttons on both sides to keep the name centered.
+                let title = RichText::new(ws.label()).color(self.style.colors.muted);
+                ui.put(rect.shrink2(vec2(80.0, 0.0)), egui::Label::new(title).truncate().selectable(false));
+            }
+        });
+    }
+
     fn notices(&mut self, ui: &mut Ui) {
         if let Some((id, at)) = self.close_armed {
             if at.elapsed() < Duration::from_secs(3) && self.sessions.contains_key(&id) {
@@ -515,6 +539,7 @@ impl eframe::App for App {
         // Decide this before the sidebar, so the Enter that confirms a name
         // does not reach the terminal in the same frame.
         let focused = self.rename.is_none();
+        self.title_bar(ui);
         // When the configured width changes, forget the width set by dragging.
         let width = self.style.layout.sidebar_width;
         egui::Panel::left(egui::Id::unique(("sidebar", width.to_bits())))
