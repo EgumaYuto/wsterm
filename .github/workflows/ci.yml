@@ -1,10 +1,14 @@
 name: CI
 
+# macOS runners are scarce, so do not wait for one when nothing in the app changes.
+# Tags always run: GitHub ignores path filters for them.
 on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore: &docs ["**.md", "Casks/**"]
   pull_request:
+    paths-ignore: *docs
 
 permissions:
   contents: read
