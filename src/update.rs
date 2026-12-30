@@ -14,6 +14,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::i18n::t;
+
 const LATEST: &str = "https://api.github.com/repos/EgumaYuto/wsterm/releases/latest";
 const BUNDLE_ID: &str = "io.github.egumayuto.wsterm";
 /// Must match the zip that CI builds with `scripts/bundle.sh`.
@@ -44,27 +46,66 @@ pub struct Update {
     staging: PathBuf,
 }
 
-/// Starts checking in the background. Sends at most one result, then stops.
-/// Returns None when not running from an app bundle, such as with `cargo run`.
-pub fn start(wake: impl Fn() + Send + 'static) -> Option<mpsc::Receiver<Result<Update, String>>> {
-    let app = bundle_of(&std::env::current_exe().ok()?)?;
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        loop {
-            // Being offline is normal, so failing to check is not worth a notice.
-            match newer_release() {
-                Ok(Some((version, asset))) => {
-                    let _ = tx.send(download(&app, &version, &asset));
-                    wake();
+#[derive(Debug)]
+pub enum Event {
+    Checking,
+    UpToDate,
+    CheckFailed(String),
+    Downloading(String),
+    DownloadFailed(String),
+    /// The last event: checking stops here.
+    Ready(Update),
+}
+
+/// Checks for updates in the background.
+pub struct Updater {
+    requests: mpsc::Sender<()>,
+    pub events: mpsc::Receiver<Event>,
+}
+
+impl Updater {
+    /// Checks now and every hour if `auto`, and whenever `check` is called.
+    /// Returns None when not running from an app bundle, such as with `cargo run`.
+    pub fn start(auto: bool, wake: impl Fn() + Send + 'static) -> Option<Self> {
+        let app = bundle_of(&std::env::current_exe().ok()?)?;
+        let (requests, requested) = mpsc::channel();
+        let (tx, events) = mpsc::channel();
+        thread::spawn(move || {
+            let send = |event| {
+                let _ = tx.send(event);
+                wake();
+            };
+            let wait = || match auto {
+                true => requested.recv_timeout(INTERVAL) != Err(mpsc::RecvTimeoutError::Disconnected),
+                false => requested.recv().is_ok(),
+            };
+            if !auto && !wait() {
+                return;
+            }
+            loop {
+                send(Event::Checking);
+                match newer_release() {
+                    Ok(Some((version, asset))) => {
+                        send(Event::Downloading(version.clone()));
+                        match download(&app, &version, &asset) {
+                            Ok(update) => return send(Event::Ready(update)),
+                            Err(e) => send(Event::DownloadFailed(e)),
+                        }
+                    }
+                    Ok(None) => send(Event::UpToDate),
+                    Err(e) => send(Event::CheckFailed(e)),
+                }
+                if !wait() {
                     return;
                 }
-                Ok(None) => {}
-                Err(e) => eprintln!("update check failed: {e}"),
             }
-            thread::sleep(INTERVAL);
-        }
-    });
-    Some(rx)
+        });
+        Some(Self { requests, events })
+    }
+
+    pub fn check(&self) {
+        let _ = self.requests.send(());
+    }
 }
 
 /// `/x/wsterm.app/Contents/MacOS/wsterm` -> `/x/wsterm.app`
@@ -114,7 +155,7 @@ fn pick(json: &str, current: &str) -> Result<Option<(String, Asset)>, String> {
 fn download(app: &Path, version: &str, asset: &Asset) -> Result<Update, String> {
     // macOS runs a freshly downloaded app from a read-only copy until it is moved.
     if app.components().any(|c| c.as_os_str() == "AppTranslocation") {
-        return Err("wsterm.app を「アプリケーション」フォルダに移動してください".into());
+        return Err(t!("error.move_app").into());
     }
     // Stage beside the app: renaming works only within a volume.
     let staging = app.with_file_name(".wsterm-update");

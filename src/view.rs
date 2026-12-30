@@ -10,10 +10,12 @@ use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{TermMode, point_to_viewport, viewport_to_point};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use eframe::egui::{
-    self, Align2, Color32, Event, EventFilter, FontFamily, FontId, IMEPurpose, ImeEvent, Pos2, Rect, Sense, Stroke,
+    self, Align2, Color32, Event, EventFilter, FontFamily, FontId, IMEPurpose, ImeEvent, Rect, Sense, Stroke,
     StrokeKind, Ui, Vec2, output::IMEOutput, vec2,
 };
+use unicode_width::UnicodeWidthChar;
 
+use crate::i18n::t;
 use crate::input;
 use crate::link::{self, Link};
 use crate::session::{Session, Size};
@@ -68,7 +70,7 @@ pub fn install_fonts(ctx: &egui::Context, family: &str) -> Result<(), String> {
     let ui_fonts = fonts.families.get_mut(&FontFamily::Proportional).unwrap();
     ui_fonts.extend([kanji, symbols].into_iter().flatten());
     ctx.set_fonts(fonts);
-    if found { Ok(()) } else { Err(format!("フォントが見つかりません: {family}")) }
+    if found { Ok(()) } else { Err(t!("error.font", family = family)) }
 }
 
 fn palette(i: usize, style: &style::Colors) -> Color32 {
@@ -95,12 +97,51 @@ pub fn indexed(i: usize, colors: &Colors, style: &style::Colors) -> Color32 {
     }
 }
 
+/// Paints the title bar, because macOS leaves it unpainted in windows of a transparent app.
+/// The window needs a full-size content view. `right` adds controls at the right end.
+pub fn title_bar(ui: &mut Ui, title: &str, fill: Color32, text: Color32, right: impl FnOnce(&mut Ui)) {
+    /// Height of the macOS title bar.
+    const HEIGHT: f32 = 28.0;
+    if ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+        return;
+    }
+    let frame = egui::Frame::new().fill(fill);
+    egui::Panel::top("title_bar").exact_size(HEIGHT).frame(frame).show_separator_line(false).show(ui, |ui| {
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        if response.double_clicked() {
+            let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        } else if response.drag_started() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        // Leave the same room on both sides for the window buttons and `right`, to keep the title centered.
+        let font = FontId::new(13.0, egui::FontFamily::Name(UI_BOLD.into()));
+        let title = egui::RichText::new(title).font(font).color(text);
+        ui.put(rect.shrink2(vec2(160.0, 0.0)), egui::Label::new(title).truncate().selectable(false));
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(10.0, 0.0))).layout(layout), right);
+    });
+}
+
 fn resolve(color: Color, colors: &Colors, style: &style::Colors) -> Color32 {
     match color {
         Color::Spec(Rgb { r, g, b }) => Color32::from_rgb(r, g, b),
         Color::Indexed(i) => indexed(i as usize, colors, style),
         Color::Named(n) => indexed(n as usize, colors, style),
     }
+}
+
+/// Splits text into characters with their combining marks, and the number of columns each takes.
+fn clusters(text: &str) -> Vec<(String, usize)> {
+    let mut clusters: Vec<(String, usize)> = Vec::new();
+    for c in text.chars() {
+        match (c.width().unwrap_or(0), clusters.last_mut()) {
+            (0, Some((last, _))) => last.push(c),
+            (0, None) => {}
+            (width, _) => clusters.push((c.into(), width)),
+        }
+    }
+    clusters
 }
 
 #[derive(Default)]
@@ -374,7 +415,7 @@ impl TermView {
         let cursor_shape = content.cursor.shape;
         drop(term);
 
-        for (rect, text, is_bold, color) in texts {
+        let draw = |rect: Rect, text: String, is_bold: bool, color: Color32| {
             let font = if is_bold { &bold } else { &regular };
             let (pos, align) = if text.is_ascii() {
                 (rect.left_top(), Align2::LEFT_TOP)
@@ -382,6 +423,9 @@ impl TermView {
                 (rect.center_top(), Align2::CENTER_TOP)
             };
             painter.text(pos + vec2(0.0, text_y), align, text, font.clone(), color);
+        };
+        for (rect, text, is_bold, color) in texts {
+            draw(rect, text, is_bold, color);
         }
 
         let Some(at) = cursor_at else { return Rect::from_min_size(area.left_bottom(), Vec2::ZERO) };
@@ -398,12 +442,18 @@ impl TermView {
         if self.preedit.is_empty() {
             return cursor;
         }
-        let galley = painter.layout_no_wrap(self.preedit.clone(), regular, style.foreground);
-        let x = cursor.left().min(area.right() - galley.size().x).max(area.left());
-        let rect = Rect::from_min_size(Pos2::new(x, cursor.top()), vec2(galley.size().x, cell.y));
+        // Use the grid's spacing, so that the text does not move when it is committed.
+        let clusters = clusters(&self.preedit);
+        let columns: usize = clusters.iter().map(|(_, width)| width).sum();
+        let start = at.column.0.min(session.size.cols.saturating_sub(columns));
+        let rect = rect_at(at.line, start, columns);
         painter.rect_filled(rect, 0.0, style.selection);
         painter.hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, style.foreground));
-        painter.galley(rect.min + vec2(0.0, text_y), galley, style.foreground);
+        let mut column = start;
+        for (text, width) in clusters {
+            draw(rect_at(at.line, column, width), text, false, style.foreground);
+            column += width;
+        }
         rect
     }
 }
@@ -411,9 +461,19 @@ impl TermView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::{Modifiers, PointerButton, pos2};
+    use eframe::egui::{Modifiers, PointerButton, Pos2, pos2};
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn composed_text_follows_the_grid() {
+        let widths = |s| clusters(s).into_iter().map(|(_, w)| w).collect::<Vec<_>>();
+        assert_eq!(widths("日本go"), [2, 2, 1, 1]);
+        assert_eq!(widths("ｶﾅ、"), [1, 1, 2]);
+        // A combining dakuten stays with its character.
+        assert_eq!(clusters("か\u{3099}き"), [("か\u{3099}".into(), 2), ("き".into(), 2)]);
+        assert!(clusters("").is_empty());
+    }
 
     /// Clicks a URL printed by a real shell, without a window.
     #[test]

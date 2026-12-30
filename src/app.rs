@@ -1,4 +1,4 @@
-//! The whole window: sidebar, tabs and shortcuts.
+//! The whole window: sidebar, panes and shortcuts.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -10,23 +10,35 @@ use alacritty_terminal::vte::ansi::Rgb;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, Color32, Key, KeyboardShortcut, Modifiers, RichText, Sense, Ui, vec2};
 
+use crate::i18n::{self, t};
 use crate::model::{Model, TermId, WsId};
 use crate::process;
 use crate::session::{Session, Size};
-use crate::settings::Settings;
+use crate::settings::{self, Settings};
 use crate::state::{State, Store};
 use crate::style::{self, Style};
-use crate::update::{self, Update};
+use crate::update::{self, Update, Updater};
 use crate::view::{self, TermView};
 
 const POLL: Duration = Duration::from_millis(700);
-/// Height of the macOS title bar.
-const TITLE_BAR: f32 = 28.0;
+
+fn settings_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("settings")
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
     Workspace(WsId),
     Agent(TermId),
+}
+
+/// What the update button shows.
+enum UpdateState {
+    Idle,
+    Checking,
+    UpToDate(Instant),
+    Downloading(String),
+    Ready(Update),
 }
 
 struct Rename {
@@ -60,8 +72,13 @@ pub struct App {
     zoom: f32,
     /// None if another wsterm is using the state; then nothing is restored or saved.
     store: Option<Store>,
-    update_rx: Option<mpsc::Receiver<Result<Update, String>>>,
-    update: Option<Update>,
+    /// None if this instance cannot update the app.
+    updater: Option<Updater>,
+    update: UpdateState,
+    /// The user asked for the check in progress, so report it if it fails.
+    check_requested: bool,
+    /// When the user asked to update while an agent was running. A second click updates.
+    update_armed: Option<Instant>,
     relaunch: bool,
 }
 
@@ -89,17 +106,19 @@ impl App {
             unsaved_style: false,
             zoom: 0.0,
             store: None,
-            update_rx: None,
-            update: None,
+            updater: None,
+            update: UpdateState::Idle,
+            check_requested: false,
+            update_armed: None,
             relaunch: false,
         };
         app.apply_style(&cc.egui_ctx, Style::default(), true);
         app.reload_config(&cc.egui_ctx);
         app.restore(&cc.egui_ctx);
         // Only the instance that owns the state updates, so that two never replace the app at once.
-        if app.style.update.auto && app.store.is_some() {
+        if app.store.is_some() {
             let wake = cc.egui_ctx.clone();
-            app.update_rx = update::start(move || wake.request_repaint());
+            app.updater = Updater::start(app.style.update.auto, move || wake.request_repaint());
         }
         if !app.model.workspaces.is_empty() {
             return app;
@@ -116,7 +135,7 @@ impl App {
         let text = match style::read() {
             Ok(text) => text,
             Err(e) => {
-                self.config_error = Some(format!("設定ファイルを読めません: {e}"));
+                self.config_error = Some(t!("error.config_read", error = e));
                 self.config = None;
                 self.config_valid = false;
                 return;
@@ -132,12 +151,13 @@ impl App {
                 let font_changed = style.font.family != self.style.font.family || self.config_error.is_some();
                 self.apply_style(ctx, style, font_changed);
             }
-            Err(e) => self.config_error = Some(format!("設定ファイルに誤りがあります: {e}")),
+            Err(e) => self.config_error = Some(t!("error.config_invalid", error = e)),
         }
         self.config = Some(text);
     }
 
     fn apply_style(&mut self, ctx: &egui::Context, style: Style, load_fonts: bool) {
+        i18n::set(style.general.language);
         self.config_error = if load_fonts { view::install_fonts(ctx, &style.font.family).err() } else { None };
         let c = &style.colors;
         let light = c.sidebar.intensity() > 0.5;
@@ -172,11 +192,20 @@ impl App {
         ctx.request_repaint();
     }
 
-    fn settings_panel(&mut self, ui: &mut Ui) {
+    fn settings_window(&mut self, ctx: &egui::Context) {
         let Some(settings) = &mut self.settings else { return };
-        let ctx = &ui.ctx().clone();
         let mut style = self.style.clone();
-        let response = settings.show(ui, &mut style, self.config_valid);
+        let window = egui::ViewportBuilder::default()
+            .with_title(t!("settings.window"))
+            .with_fullsize_content_view(true)
+            .with_titlebar_shown(false)
+            .with_title_shown(false)
+            .with_inner_size(settings::SIZE)
+            .with_min_inner_size(settings::SIZE)
+            .with_minimize_button(false)
+            .with_maximize_button(false);
+        let response = ctx
+            .show_viewport_immediate(settings_id(), window, |ui, _| settings.show(ui, &mut style, self.config_valid));
         if response.changed {
             let font_changed = style.font.family != self.style.font.family;
             self.apply_style(ctx, style, font_changed);
@@ -186,13 +215,13 @@ impl App {
             self.settings = None;
         }
         // Save once a slider or color is released, not on every step of the drag.
-        if self.unsaved_style && !ctx.input(|i| i.pointer.any_down()) {
+        if self.unsaved_style && (!response.dragging || response.close) {
             self.save_style();
         }
         if response.open_file
             && let Err(e) = style::open_in_editor()
         {
-            self.error = Some(format!("設定ファイルを開けませんでした: {e}"));
+            self.error = Some(t!("error.config_open", error = e));
         }
     }
 
@@ -200,7 +229,7 @@ impl App {
         self.unsaved_style = false;
         match style::write(&self.style) {
             Ok(text) => self.config = Some(text),
-            Err(e) => self.error = Some(format!("設定を保存できませんでした: {e}")),
+            Err(e) => self.error = Some(t!("error.settings_save", error = e)),
         }
     }
 
@@ -221,31 +250,42 @@ impl App {
             Some(Ok(None)) | None => return,
         };
         let state = state.unwrap_or_else(|e| {
-            self.error = Some(format!("前回の Workspace を復元できませんでした: {e}"));
+            self.error = Some(t!("error.restore", error = e));
             State::default()
         });
         self.zoom = state.zoom;
         let mut active = None;
         for (i, saved) in state.workspaces.into_iter().enumerate() {
             let mut opened = Vec::new();
-            for tab in saved.tabs {
-                let exists = tab.cwd.as_ref().is_some_and(|d| d.is_dir());
+            let mut widths = Vec::new();
+            for pane in saved.panes {
+                let exists = pane.cwd.as_ref().is_some_and(|d| d.is_dir());
                 // If the directory is gone, use its closest remaining parent.
-                let cwd = tab.cwd.and_then(|d| d.ancestors().find(|p| p.is_dir()).map(PathBuf::from));
+                let cwd = pane.cwd.and_then(|d| d.ancestors().find(|p| p.is_dir()).map(PathBuf::from));
                 if let Some(id) = self.open(ctx, cwd, opened.is_empty()) {
-                    self.model.rename_agent(id, tab.agent_name.as_deref().unwrap_or_default());
+                    self.model.rename_agent(id, pane.agent_name.as_deref().unwrap_or_default());
                     opened.push(id);
+                    widths.push((id, pane.width));
                     // Claude Code finds a session only from the directory it belongs to.
                     if self.style.claude.resume && exists {
-                        self.resume(id, tab.session);
+                        self.resume(id, pane.session);
                     }
+                }
+            }
+            // Opening a pane halves the one before it, so set the widths once all are open.
+            for (id, width) in widths {
+                if let Some(pane) = self.model.pane_mut(id)
+                    && width.is_finite()
+                    && width > 0.0
+                {
+                    pane.width = width;
                 }
             }
             let Some(&id) = opened.get(saved.active).or(opened.last()) else { continue };
             self.model.focus(id);
             let ws = &mut self.model.workspaces[self.model.active];
             ws.name = saved.name;
-            if let Some(dir) = &ws.tabs[ws.active].cwd {
+            if let Some(dir) = &ws.panes[ws.active].cwd {
                 ws.auto_name = process::auto_name(dir);
             }
             if i == state.active {
@@ -258,10 +298,10 @@ impl App {
     /// Types the command into the shell, so that aliases work and the shell remains after Claude Code exits.
     fn resume(&mut self, id: TermId, session: Option<String>) {
         let Some(command) = session.as_deref().and_then(process::resume_command) else { return };
-        if let (Some(tab), Some(s)) = (self.model.tab_mut(id), self.sessions.get(&id)) {
+        if let (Some(pane), Some(s)) = (self.model.pane_mut(id), self.sessions.get(&id)) {
             s.write(format!("{command}\r").into_bytes());
-            tab.session = session;
-            tab.resuming = Some(Instant::now());
+            pane.session = session;
+            pane.resuming = Some(Instant::now());
         }
     }
 
@@ -273,7 +313,7 @@ impl App {
         if let Some(store) = &mut self.store
             && let Err(e) = store.save(State::capture(&self.model, self.zoom))
         {
-            self.error = Some(format!("Workspace を保存できませんでした: {e}"));
+            self.error = Some(t!("error.save", error = e));
         }
     }
 
@@ -294,15 +334,15 @@ impl App {
                 if new_workspace {
                     self.model.open_in_new_workspace(id, &name);
                 } else {
-                    self.model.open_in_active(id);
+                    self.model.split_active(id);
                 }
-                if let Some(tab) = self.model.tab_mut(id) {
-                    tab.cwd = cwd;
+                if let Some(pane) = self.model.pane_mut(id) {
+                    pane.cwd = cwd;
                 }
                 Some(id)
             }
             Err(e) => {
-                self.error = Some(format!("シェルを起動できませんでした: {e}"));
+                self.error = Some(t!("error.shell", error = e));
                 None
             }
         }
@@ -310,7 +350,8 @@ impl App {
 
     /// Lets the user choose a directory and opens it in a new workspace. Blocks until the dialog closes.
     fn open_directory(&mut self, ctx: &egui::Context) {
-        let mut dialog = rfd::FileDialog::new().set_title("ディレクトリを開く").set_can_create_directories(true);
+        let mut dialog =
+            rfd::FileDialog::new().set_title(t!("sidebar.choose_directory")).set_can_create_directories(true);
         if let Some(dir) = self.active_cwd() {
             dialog = dialog.set_directory(dir);
         }
@@ -331,7 +372,7 @@ impl App {
     }
 
     fn request_close(&mut self, id: TermId) {
-        let running = self.model.tab_mut(id).is_some_and(|t| t.agent);
+        let running = self.model.pane_mut(id).is_some_and(|t| t.agent);
         let confirmed = self.close_armed.is_some_and(|(t, at)| t == id && at.elapsed() < Duration::from_secs(3));
         if running && !confirmed {
             self.close_armed = Some((id, Instant::now()));
@@ -343,7 +384,7 @@ impl App {
     fn start_rename(&mut self, target: Target) {
         let text = match target {
             Target::Workspace(id) => self.model.workspaces.iter().find(|w| w.id == id).map(|w| w.label().to_owned()),
-            Target::Agent(id) => self.model.tab_mut(id).map(|t| t.agent_label().to_owned()),
+            Target::Agent(id) => self.model.pane_mut(id).map(|t| t.agent_label().to_owned()),
         };
         self.rename = text.map(|text| Rename { target, text, started: false });
     }
@@ -352,13 +393,13 @@ impl App {
         while let Ok((id, event)) = self.rx.try_recv() {
             match event {
                 TermEvent::Title(title) => {
-                    if let Some(tab) = self.model.tab_mut(id) {
-                        tab.title = title;
+                    if let Some(pane) = self.model.pane_mut(id) {
+                        pane.title = title;
                     }
                 }
                 TermEvent::ResetTitle => {
-                    if let Some(tab) = self.model.tab_mut(id) {
-                        tab.title.clear();
+                    if let Some(pane) = self.model.pane_mut(id) {
+                        pane.title.clear();
                     }
                 }
                 TermEvent::ClipboardStore(_, text) => ctx.copy_text(text),
@@ -389,14 +430,14 @@ impl App {
             let name = cwd.as_deref().map(process::auto_name);
             let agent = process::is_claude(&argv);
             self.model.set_agent(id, agent, name.as_deref().unwrap_or("workspace"));
-            if let Some(tab) = self.model.tab_mut(id) {
-                tab.set_session(if agent { process::claude_session(pid) } else { None });
+            if let Some(pane) = self.model.pane_mut(id) {
+                pane.set_session(if agent { process::claude_session(pid) } else { None });
             }
             if let Some(name) = name {
                 self.model.set_auto_name(id, name);
             }
-            if let (Some(tab), Some(_)) = (self.model.tab_mut(id), &cwd) {
-                tab.cwd = cwd;
+            if let (Some(pane), Some(_)) = (self.model.pane_mut(id), &cwd) {
+                pane.cwd = cwd;
             }
         }
     }
@@ -406,17 +447,10 @@ impl App {
         let shift = cmd | Modifiers::SHIFT;
         let hit = |m, k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
 
-        if self.settings.is_some() {
-            // Other shortcuts would act on the terminal behind the window.
-            if hit(cmd, Key::Comma) || hit(cmd, Key::W) || hit(Modifiers::NONE, Key::Escape) {
-                self.settings = None;
-            }
-            return;
-        }
         // consume_shortcut ignores extra Shift, so check the shortcuts with Shift first.
         if hit(shift, Key::R) {
-            if let Some(tab) = self.model.active_tab().filter(|t| t.agent) {
-                self.start_rename(Target::Agent(tab.id));
+            if let Some(pane) = self.model.active_pane().filter(|t| t.agent) {
+                self.start_rename(Target::Agent(pane.id));
             }
         } else if hit(cmd, Key::R)
             && let Some(ws) = self.model.workspaces.get(self.model.active)
@@ -428,6 +462,13 @@ impl App {
         }
         if hit(shift, Key::OpenBracket) || hit(shift, Key::OpenCurlyBracket) {
             self.model.cycle(-1);
+        }
+        let option = cmd | Modifiers::ALT;
+        if hit(cmd, Key::CloseBracket) || hit(option, Key::ArrowRight) {
+            self.model.cycle_pane(1);
+        }
+        if hit(cmd, Key::OpenBracket) || hit(option, Key::ArrowLeft) {
+            self.model.cycle_pane(-1);
         }
         if hit(cmd, Key::T) {
             self.open(ctx, self.active_cwd(), true);
@@ -453,7 +494,11 @@ impl App {
             self.zoom = 0.0;
         }
         if hit(cmd, Key::Comma) {
-            self.settings = Some(Settings::new());
+            if self.settings.is_some() {
+                ctx.send_viewport_cmd_to(settings_id(), egui::ViewportCommand::Focus);
+            } else {
+                self.settings = Some(Settings::new());
+            }
         }
         let digits =
             [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
@@ -489,12 +534,12 @@ impl App {
     fn sidebar(&mut self, ui: &mut Ui) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Workspaces").color(self.style.colors.muted).small());
+            ui.label(RichText::new(t!("sidebar.workspaces")).color(self.style.colors.muted).small());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("+").on_hover_text("新規ターミナル (⌘T)").clicked() {
+                if ui.small_button("+").on_hover_text(t!("sidebar.new_terminal")).clicked() {
                     self.open(ui.ctx(), self.active_cwd(), true);
                 }
-                if ui.small_button("📂").on_hover_text("ディレクトリを選んで開く (⌘O)").clicked() {
+                if ui.small_button("📂").on_hover_text(t!("sidebar.open_directory")).clicked() {
                     self.open_directory(ui.ctx());
                 }
             });
@@ -507,7 +552,7 @@ impl App {
                 let target = Target::Workspace(ws.id);
                 if !self.rename_field(ui, target) {
                     let r = row(ui, active, 0.0, RichText::new(ws.label()).strong(), None)
-                        .on_hover_text("ダブルクリックで名前を変更 (⌘R)");
+                        .on_hover_text(t!("sidebar.rename_workspace"));
                     if r.clicked() {
                         self.model.select(i);
                     }
@@ -515,16 +560,16 @@ impl App {
                         self.start_rename(target);
                     }
                 }
-                for tab in ws.tabs.iter().filter(|t| t.agent) {
-                    let target = Target::Agent(tab.id);
+                for pane in ws.panes.iter().filter(|t| t.agent) {
+                    let target = Target::Agent(pane.id);
                     if self.rename_field(ui, target) {
                         continue;
                     }
-                    let name = RichText::new(format!("● {}", tab.agent_label())).color(self.style.colors.accent);
-                    let r = row(ui, false, 12.0, name, Some((&tab.title, self.style.colors.muted)))
-                        .on_hover_text("ダブルクリックで名前を変更 (⇧⌘R)");
+                    let name = RichText::new(format!("● {}", pane.agent_label())).color(self.style.colors.accent);
+                    let r = row(ui, false, 12.0, name, Some((&pane.title, self.style.colors.muted)))
+                        .on_hover_text(t!("sidebar.rename_agent"));
                     if r.clicked() {
-                        self.model.focus(tab.id);
+                        self.model.focus(pane.id);
                     }
                     if r.double_clicked() {
                         self.start_rename(target);
@@ -536,53 +581,89 @@ impl App {
     }
 
     /// Paints the title bar behind the window buttons and shows the workspace name in it.
-    fn title_bar(&self, ui: &mut Ui) {
-        if ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+    fn handle_updates(&mut self) {
+        let Some(updater) = &self.updater else { return };
+        while let Ok(event) = updater.events.try_recv() {
+            self.update = match event {
+                update::Event::Checking => UpdateState::Checking,
+                update::Event::UpToDate => UpdateState::UpToDate(Instant::now()),
+                update::Event::Downloading(version) => UpdateState::Downloading(version),
+                update::Event::Ready(update) => UpdateState::Ready(update),
+                update::Event::CheckFailed(e) => {
+                    // Being offline is normal, so report it only if the user asked.
+                    if self.check_requested {
+                        self.error = Some(t!("error.update_check", error = e));
+                    }
+                    UpdateState::Idle
+                }
+                update::Event::DownloadFailed(e) => {
+                    self.error = Some(t!("error.update", error = e));
+                    UpdateState::Idle
+                }
+            };
+            self.check_requested &= matches!(self.update, UpdateState::Checking);
+        }
+    }
+
+    fn update_button(&mut self, ui: &mut Ui) {
+        const SHOWN: Duration = Duration::from_secs(5);
+        let Some(updater) = &self.updater else { return };
+        let armed = self.update_armed.is_some_and(|at| at.elapsed() < SHOWN);
+        let status = match &self.update {
+            UpdateState::Checking => Some(t!("update.checking").to_owned()),
+            UpdateState::UpToDate(at) if at.elapsed() < SHOWN => Some(t!("update.up_to_date").to_owned()),
+            UpdateState::Downloading(version) => Some(t!("update.downloading", version = version)),
+            _ => None,
+        };
+        let colors = &self.style.colors;
+        if let Some(status) = status {
+            ui.label(RichText::new(status).size(11.5).color(colors.muted));
             return;
         }
-        let frame = egui::Frame::new().fill(ui.visuals().panel_fill);
-        egui::Panel::top("title_bar").exact_size(TITLE_BAR).frame(frame).show_separator_line(false).show(ui, |ui| {
-            let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-            if response.double_clicked() {
-                let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-            } else if response.drag_started() {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-            if let Some(ws) = self.model.workspaces.get(self.model.active) {
-                // Leave room for the window buttons on both sides to keep the name centered.
-                let font = egui::FontId::new(13.0, egui::FontFamily::Name(view::UI_BOLD.into()));
-                let title = RichText::new(ws.label()).font(font).color(self.style.colors.muted);
-                ui.put(rect.shrink2(vec2(80.0, 0.0)), egui::Label::new(title).truncate().selectable(false));
-            }
-        });
+        let ready = matches!(self.update, UpdateState::Ready(_));
+        let (label, hint) = match &self.update {
+            UpdateState::Ready(_) if armed => (t!("update.confirm"), t!("update.confirm_hint").to_owned()),
+            UpdateState::Ready(update) => (t!("update.button"), t!("update.install", version = update.version)),
+            _ => (t!("update.button"), t!("update.check", version = env!("CARGO_PKG_VERSION"))),
+        };
+        ui.spacing_mut().button_padding = vec2(9.0, 0.0);
+        ui.spacing_mut().interact_size.y = 18.0;
+        let button = egui::Button::new(RichText::new(label).size(11.5).color(colors.accent))
+            .fill(colors.accent.gamma_multiply(0.15))
+            .corner_radius(9.0);
+        let response = ui.add(button).on_hover_text(hint);
+        if ready {
+            // A notification dot, with a gap around it to stand out from the button.
+            let center = response.rect.right_top() + vec2(-2.0, 2.0);
+            ui.painter().circle_filled(center, 5.0, colors.sidebar);
+            ui.painter().circle_filled(center, 3.5, colors.ansi[1]);
+        }
+        if !response.clicked() {
+            return;
+        }
+        let running = self.model.workspaces.iter().flat_map(|w| &w.panes).any(|t| t.agent);
+        if !ready {
+            self.check_requested = true;
+            updater.check();
+        } else if running && !armed {
+            self.update_armed = Some(Instant::now());
+        } else {
+            self.relaunch = true;
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 
     fn notices(&mut self, ui: &mut Ui) {
         if let Some((id, at)) = self.close_armed {
             if at.elapsed() < Duration::from_secs(3) && self.sessions.contains_key(&id) {
-                ui.colored_label(
-                    self.style.colors.accent,
-                    "Claude Code が実行中です。閉じるにはもう一度 ⌘W を押してください。",
-                );
+                ui.colored_label(self.style.colors.accent, t!("notice.close_running"));
             } else {
                 self.close_armed = None;
             }
         }
-        if let Some(update) = &self.update {
-            ui.horizontal(|ui| {
-                let running = self.model.workspaces.iter().flat_map(|w| &w.tabs).any(|t| t.agent);
-                ui.colored_label(
-                    self.style.colors.accent,
-                    format!("wsterm {} をダウンロードしました。終了時に更新します。", update.version),
-                );
-                let label =
-                    if running { "Claude Code を終了して今すぐ更新" } else { "再起動して更新" };
-                if ui.small_button(label).clicked() {
-                    self.relaunch = true;
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
+        // The button is in the title bar, which full screen hides.
+        if matches!(self.update, UpdateState::Ready(_)) && ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+            self.update_button(ui);
         }
         if let Some(error) = &self.config_error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -595,22 +676,60 @@ impl App {
         }
     }
 
-    fn tabs(&mut self, ui: &mut Ui) {
-        let Some(ws) = self.model.workspaces.get(self.model.active) else { return };
-        if ws.tabs.len() < 2 {
-            return;
+    /// Draws the panes of the current workspace side by side.
+    fn panes(&mut self, ui: &mut Ui, focused: bool) {
+        const DIVIDER: f32 = 5.0;
+        const MIN_WIDTH: f32 = 60.0;
+        let font_size = self.font_size();
+        let Some(ws) = self.model.workspaces.get_mut(self.model.active) else { return };
+        let area = ui.available_rect_before_wrap();
+        let count = ws.panes.len();
+        let total: f32 = ws.panes.iter().map(|p| p.width).sum();
+        let scale = (area.width() - DIVIDER * (count - 1) as f32).max(1.0) / total;
+
+        let mut left = area.left();
+        let mut rects = Vec::new();
+        for pane in &ws.panes {
+            let size = vec2(pane.width * scale, area.height());
+            rects.push(egui::Rect::from_min_size(egui::pos2(left, area.top()), size));
+            left += size.x + DIVIDER;
         }
-        let mut chosen = None;
-        ui.horizontal(|ui| {
-            for (i, tab) in ws.tabs.iter().enumerate() {
-                let label: String = tab.tab_label().chars().take(24).collect();
-                if ui.selectable_label(i == ws.active, label).clicked() {
-                    chosen = Some(tab.id);
-                }
+        if ui.input(|i| i.pointer.primary_pressed())
+            && let Some(clicked) = rects.iter().position(|&r| ui.rect_contains_pointer(r))
+        {
+            ws.active = clicked;
+        }
+        for (i, (pane, &rect)) in ws.panes.iter().zip(&rects).enumerate() {
+            let active = i == ws.active;
+            if let (Some(session), Some(view)) = (self.sessions.get_mut(&pane.id), self.views.get_mut(&pane.id)) {
+                ui.scope_builder(egui::UiBuilder::new().id_salt(pane.id).max_rect(rect), |ui| {
+                    view.show(ui, session, &self.style, font_size, focused && active);
+                });
             }
-        });
-        if let Some(id) = chosen {
-            self.model.focus(id);
+            if active && count > 1 {
+                ui.painter().hline(rect.x_range(), rect.top() + 0.5, egui::Stroke::new(1.0, self.style.colors.accent));
+            }
+        }
+
+        for i in 1..count {
+            let gap = egui::Rect::from_x_y_ranges(rects[i - 1].right()..=rects[i].left(), area.y_range());
+            let response = ui.interact(gap, ui.scope_id().with(("divider", ws.panes[i].id)), Sense::click_and_drag());
+            let response = response.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+            let colors = &self.style.colors;
+            let strength = if response.hovered() || response.dragged() { 0.4 } else { 0.15 };
+            let color = colors.background.lerp_to_gamma(colors.foreground, strength);
+            ui.painter().vline(gap.center().x, gap.y_range(), egui::Stroke::new(1.0, color));
+            if response.double_clicked() {
+                ws.panes.iter_mut().for_each(|p| p.width = 1.0);
+                break;
+            }
+            let both = ws.panes[i - 1].width + ws.panes[i].width;
+            let min = (MIN_WIDTH / scale).min(both / 2.0);
+            if response.dragged() {
+                let width = ws.panes[i - 1].width + response.drag_delta().x / scale;
+                ws.panes[i - 1].width = width.clamp(min, both - min);
+                ws.panes[i].width = both - ws.panes[i - 1].width;
+            }
         }
     }
 }
@@ -651,11 +770,7 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events(ctx);
-        match self.update_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            Some(Ok(update)) => self.update = Some(update),
-            Some(Err(e)) => self.error = Some(format!("更新できませんでした: {e}")),
-            None => {}
-        }
+        self.handle_updates();
         if self.last_poll.elapsed() >= POLL {
             self.last_poll = Instant::now();
             self.reload_config(ctx);
@@ -678,7 +793,7 @@ impl eframe::App for App {
         }
         self.poll_processes();
         self.save();
-        if let Some(update) = self.update.take() {
+        if let UpdateState::Ready(update) = &self.update {
             if let Err(e) = update.install() {
                 eprintln!("update failed: {e}");
             }
@@ -693,9 +808,11 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         // Decide this before the sidebar, so the Enter that confirms a name
         // does not reach the terminal in the same frame.
-        let focused = self.rename.is_none() && self.settings.is_none();
-        self.title_bar(ui);
-        self.settings_panel(ui);
+        let focused = self.rename.is_none();
+        let title = self.model.workspaces.get(self.model.active).map_or_else(String::new, |ws| ws.label().to_owned());
+        let fill = ui.visuals().panel_fill;
+        view::title_bar(ui, &title, fill, self.style.colors.muted, |ui| self.update_button(ui));
+        self.settings_window(&ui.ctx().clone());
         // When the configured width changes, forget the width set by dragging.
         let width = self.style.layout.sidebar_width;
         egui::Panel::left(egui::Id::unique(("sidebar", width.to_bits())))
@@ -705,12 +822,7 @@ impl eframe::App for App {
         let fill = colors.background.gamma_multiply(colors.background_opacity);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(fill)).show(ui, |ui| {
             self.notices(ui);
-            self.tabs(ui);
-            let Some(id) = self.model.active_term() else { return };
-            let font_size = self.font_size();
-            if let (Some(session), Some(view)) = (self.sessions.get_mut(&id), self.views.get_mut(&id)) {
-                view.show(ui, session, &self.style, font_size, focused);
-            }
+            self.panes(ui, focused);
         });
     }
 }

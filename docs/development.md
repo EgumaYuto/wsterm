@@ -19,13 +19,14 @@ wsterm supports macOS only: process detection and font paths depend on it.
 - `src/session.rs`: PTY and terminal emulation (`alacritty_terminal`); one `Session` per shell
 - `src/state.rs`: saves and restores workspaces
 - `src/update.rs`: downloads, verifies and installs new releases
-- `src/settings.rs`: settings panel
+- `src/settings.rs`: settings window
+- `src/i18n.rs`: text in the user's language, from `locales/*.toml`
 - `src/themes.rs`: color themes offered in the settings
 - `src/style.rs`: reads and edits the configuration file; `src/config.toml` is the template written on first use
 - `src/view.rs`: grid rendering, keyboard, IME and mouse handling
 - `src/link.rs`: finds URLs and OSC 8 links in the terminal
 - `src/input.rs`: converts keys and pasted text to bytes
-- `src/app.rs`: sidebar, tabs, shortcuts, renaming and process polling (every 700 ms)
+- `src/app.rs`: sidebar, panes, shortcuts, renaming and process polling (every 700 ms)
 
 `scripts/licenses.py` collects the licenses of all libraries into the app. If it fails after a dependency
 change, see [licenses/README.md](../licenses/README.md).
@@ -37,6 +38,12 @@ The icon is `assets/icon.svg`. After editing it, run `scripts/icon.sh` and commi
 wsterm reads the arguments of the PTY's foreground process group (`tcgetpgrp`). It does not use hooks or change any Claude Code settings.
 
 To resume sessions, it reads the session ID from `~/.claude/sessions/<pid>.json`. That file is not a documented interface: if it changes, sessions are no longer resumed, and nothing else breaks.
+
+## Text and languages
+
+Text shown in the app is in `locales/en.toml` and `locales/ja.toml`. Use it with `t!("section.key")`, or `t!("section.key", name = value)` to fill in `{name}`. Tests check that all languages have the same keys and placeholders, and that the source uses every key.
+
+To add a language, add a file in `locales/` and a variant to `Language` in `src/i18n.rs`.
 
 ## Pitfalls
 
@@ -53,7 +60,7 @@ mise exec -- scripts/bundle.sh
 
 This writes `dist/wsterm.app` and a zip for the current architecture. CI does the same for every push to `main` that changes more than Markdown files and the cask, as a universal binary for Apple silicon and Intel; download it from the `wsterm-macos` artifact of the run.
 
-To publish a release, set `version` in `Cargo.toml`, commit it together with the updated `Cargo.lock`, push it to `main`, and then push a matching tag such as `v0.1.0`. The tag does not build again: CI waits for the run on `main` for the same commit, attaches its zip to a GitHub release and points `Casks/wsterm.rb` at it. Without a successful run nothing is released. If that run was cancelled or got no macOS runner, rerun it, then rerun the release.
+To publish a release, set `version` in `Cargo.toml`, commit it together with the updated `Cargo.lock`, push it to `main`, and then push a matching tag such as `v0.1.0`. The tag does not build again: CI waits for the run on `main` for the same commit, attaches its zip to a GitHub release and points `Casks/wsterm.rb` at it. Without a successful run nothing is released. If that run got no macOS runner, rerun it, then rerun the release.
 
 Installed copies update themselves from the latest release. They expect a `vX.Y.Z` tag and a zip named `*-macos-universal.zip`, and check its SHA-256 digest from the GitHub API, its code signature, bundle ID and version. The signature is ad-hoc, so these checks catch corruption but trust whoever can publish releases. `cargo run` never updates.
 

@@ -1,7 +1,7 @@
 cask "wsterm" do
   # CI updates these two lines after each release.
-  version "0.1.5"
-  sha256 "6049029155743e5bd47dd8ec7449c84d39a02e4a9159498413d1518c9ce0298f"
+  version "0.1.9"
+  sha256 "df45f248881533b10b7dba7d0ff1c8df31e0e3e9f3a5c76be2435d3d547dae68"
 
   url "https://github.com/EgumaYuto/wsterm/releases/download/v#{version}/wsterm-#{version}-macos-universal.zip"
   name "wsterm"

@@ -1,16 +1,19 @@
-//! Settings panel. It edits a `Style`; `App` applies and saves the result.
+//! Settings window. It edits a `Style`; `App` applies and saves the result.
 
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, FontId, Key, KeyboardShortcut, Layout, Modifiers, RichText, Sense,
+    Stroke, StrokeKind, Ui, pos2, vec2,
 };
 
+use crate::i18n::{Language, t};
 use crate::style::{self, Colors, Style};
 use crate::themes::{THEMES, Theme};
+use crate::view;
 
-const WIDTH: f32 = 340.0;
+pub const SIZE: [f32; 2] = [400.0, 560.0];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -28,6 +31,8 @@ pub struct Settings {
 #[derive(Default)]
 pub struct Response {
     pub changed: bool,
+    /// The mouse button is down, so a slider or color may still be changing.
+    pub dragging: bool,
     pub open_file: bool,
     pub close: bool,
 }
@@ -42,21 +47,18 @@ impl Settings {
         Self { families: families.filter(|n| !n.starts_with('.')).collect(), tab: Tab::Appearance }
     }
 
-    /// Docks to the right of the terminal, which stays visible as a live preview.
+    /// Fills the settings window. The terminal stays visible in its own window as a live preview.
     /// `editable` is false while the file has a mistake, so that saving cannot damage it.
     pub fn show(&mut self, ui: &mut Ui, style: &mut Style, editable: bool) -> Response {
         let mut response = Response::default();
         let before = style.clone();
-        let frame = egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(16.0);
-        egui::Panel::right("settings").exact_size(WIDTH).resizable(false).frame(frame).show(ui, |ui| {
+        let popup_open = egui::Popup::is_any_open(ui.ctx());
+        let fill = ui.visuals().window_fill;
+        view::title_bar(ui, t!("settings.title"), fill, style.colors.muted, |_| {});
+        let frame = egui::Frame::new().fill(fill).inner_margin(16.0);
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
             ui.spacing_mut().button_padding = vec2(10.0, 5.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("設定").size(18.0).strong());
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    response.close = ui.button("閉じる").on_hover_text("⌘, または Esc").clicked();
-                });
-            });
             self.tabs(ui);
             ui.add_space(4.0);
 
@@ -65,15 +67,15 @@ impl Settings {
                 |ui| {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(editable, egui::Button::new("すべて既定値に戻す")).clicked() {
+                        if ui.add_enabled(editable, egui::Button::new(t!("settings.reset"))).clicked() {
                             *style = Style::default();
                         }
-                        response.open_file = ui.button("ファイルを開く").clicked();
+                        response.open_file = ui.button(t!("settings.open_file")).clicked();
                     });
                 },
             );
             if !editable {
-                let text = "設定ファイルに誤りがあるため、ここでは変更できません。ファイルを直してください。";
+                let text = t!("settings.broken");
                 ui.colored_label(ui.visuals().error_fg_color, text);
             }
             egui::ScrollArea::vertical().id_salt(self.tab as u8).auto_shrink(false).show(ui, |ui| {
@@ -85,11 +87,22 @@ impl Settings {
             });
         });
         response.changed = *style != before;
+        response.dragging = ui.input(|i| i.pointer.any_down());
+        let hit = |m, k| ui.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
+        response.close = ui.input(|i| i.viewport().close_requested())
+            || hit(Modifiers::COMMAND, Key::Comma)
+            || hit(Modifiers::COMMAND, Key::W)
+            // Esc closes an open list of fonts or color picker first.
+            || (!popup_open && hit(Modifiers::NONE, Key::Escape));
         response
     }
 
     fn tabs(&mut self, ui: &mut Ui) {
-        let tabs = [(Tab::Appearance, "外観"), (Tab::Colors, "配色"), (Tab::General, "一般")];
+        let tabs = [
+            (Tab::Appearance, t!("settings.appearance")),
+            (Tab::Colors, t!("settings.colors")),
+            (Tab::General, t!("settings.general")),
+        ];
         ui.columns(tabs.len(), |columns| {
             for (ui, (tab, label)) in columns.iter_mut().zip(tabs) {
                 let button = egui::Button::selectable(self.tab == tab, label).min_size(vec2(0.0, 28.0));
@@ -102,26 +115,28 @@ impl Settings {
 
     fn appearance(&self, ui: &mut Ui, style: &mut Style) {
         let font = &mut style.font;
-        section(ui, "文字");
-        row(ui, "フォント", |ui| {
+        section(ui, t!("settings.text"));
+        row(ui, t!("settings.font"), |ui| {
             egui::ComboBox::from_id_salt("family").width(190.0).selected_text(font.family.clone()).show_ui(ui, |ui| {
                 for name in &self.families {
                     ui.selectable_value(&mut font.family, name.clone(), name);
                 }
             });
         });
-        slider(ui, "大きさ", &mut font.size, style::FONT_SIZE, 0.5);
-        slider(ui, "行の高さ", &mut font.line_height, style::LINE_HEIGHT, 0.05);
+        slider(ui, t!("settings.size"), &mut font.size, style::FONT_SIZE, 0.5);
+        slider(ui, t!("settings.line_height"), &mut font.line_height, style::LINE_HEIGHT, 0.05);
 
-        section(ui, "ウィンドウ");
-        slider(ui, "余白", &mut style.layout.padding, style::PADDING, 1.0);
-        slider(ui, "サイドバーの幅", &mut style.layout.sidebar_width, style::SIDEBAR_WIDTH, 10.0);
-        slider(ui, "背景の不透明度", &mut style.colors.background_opacity, style::OPACITY, 0.05);
+        section(ui, t!("settings.layout"));
+        slider(ui, t!("settings.padding"), &mut style.layout.padding, style::PADDING, 1.0);
+        slider(ui, t!("settings.sidebar_width"), &mut style.layout.sidebar_width, style::SIDEBAR_WIDTH, 10.0);
+
+        section(ui, t!("settings.background"));
+        transparency(ui, &mut style.colors.background_opacity);
     }
 }
 
 fn colors(ui: &mut Ui, colors: &mut Colors) {
-    section(ui, "テーマ");
+    section(ui, t!("settings.theme"));
     let width = (ui.available_width() - 10.0) / 2.0;
     egui::Grid::new("themes").num_columns(2).spacing([10.0, 10.0]).show(ui, |ui| {
         for (i, theme) in THEMES.iter().enumerate() {
@@ -134,19 +149,19 @@ fn colors(ui: &mut Ui, colors: &mut Colors) {
         }
     });
     ui.add_space(4.0);
-    egui::CollapsingHeader::new("色を個別に変える").show(ui, |ui| {
+    egui::CollapsingHeader::new(t!("settings.customize")).show(ui, |ui| {
         for (label, value) in [
-            ("文字", &mut colors.foreground),
-            ("背景", &mut colors.background),
-            ("カーソル", &mut colors.cursor),
-            ("選択範囲", &mut colors.selection),
-            ("サイドバー", &mut colors.sidebar),
-            ("Claude と通知", &mut colors.accent),
-            ("補助の文字", &mut colors.muted),
+            (t!("settings.text"), &mut colors.foreground),
+            (t!("settings.background"), &mut colors.background),
+            (t!("settings.cursor"), &mut colors.cursor),
+            (t!("settings.selection"), &mut colors.selection),
+            (t!("settings.sidebar"), &mut colors.sidebar),
+            (t!("settings.accent"), &mut colors.accent),
+            (t!("settings.muted"), &mut colors.muted),
         ] {
             row(ui, label, |ui| color(ui, value));
         }
-        ui.label("ANSI 16 色");
+        ui.label(t!("settings.ansi"));
         for row in colors.ansi.chunks_mut(8) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -161,16 +176,25 @@ fn general(ui: &mut Ui, style: &mut Style) {
     let note = |ui: &mut Ui, text: &str| {
         ui.add(egui::Label::new(RichText::new(text).color(style.colors.muted)).wrap());
     };
-    section(ui, "Claude Code");
-    ui.checkbox(&mut style.claude.resume, "起動時に前回の会話を開き直す");
-    note(ui, "wsterm を終了したときに動いていた会話を、同じタブで再開します。");
+    let language = &mut style.general.language;
+    row(ui, t!("settings.language"), |ui| {
+        egui::ComboBox::from_id_salt("language").width(150.0).selected_text(language.name()).show_ui(ui, |ui| {
+            for l in Language::ALL {
+                ui.selectable_value(language, l, l.name());
+            }
+        });
+    });
 
-    section(ui, "アップデート");
-    row(ui, "現在のバージョン", |ui| {
+    section(ui, "Claude Code");
+    ui.checkbox(&mut style.claude.resume, t!("settings.resume"));
+    note(ui, t!("settings.resume_note"));
+
+    section(ui, t!("settings.updates"));
+    row(ui, t!("settings.version"), |ui| {
         ui.label(env!("CARGO_PKG_VERSION"));
     });
-    ui.checkbox(&mut style.update.auto, "自動でアップデートする");
-    note(ui, "新しい版を裏でダウンロードし、終了したときに入れ替えます。オン・オフの変更は次の起動から反映されます。");
+    ui.checkbox(&mut style.update.auto, t!("settings.auto_update"));
+    note(ui, t!("settings.auto_update_note"));
 }
 
 /// A small preview of the theme. Returns true when clicked.
@@ -218,6 +242,23 @@ fn slider(ui: &mut Ui, label: &str, value: &mut f32, range: RangeInclusive<f32>,
         ui.add_sized([50.0, 24.0], egui::DragValue::new(value).range(range.clone()).speed(speed).max_decimals(2));
         ui.add(egui::Slider::new(value, range).step_by(step).show_value(false).trailing_fill(true));
     });
+}
+
+/// Shows the opacity as a transparency in percent, which is easier to understand.
+fn transparency(ui: &mut Ui, opacity: &mut f32) {
+    let percent = |opacity: f32| ((1.0 - opacity) * 100.0).round();
+    let before = percent(*opacity);
+    let mut value = before;
+    slider(
+        ui,
+        t!("settings.transparency"),
+        &mut value,
+        percent(*style::OPACITY.end())..=percent(*style::OPACITY.start()),
+        1.0,
+    );
+    if value != before {
+        *opacity = (100.0 - value.round()) / 100.0;
+    }
 }
 
 fn color(ui: &mut Ui, value: &mut Color32) {

@@ -1,6 +1,10 @@
 # wsterm configuration. Changes apply as soon as you save this file.
 # Uncomment a line to change it. The values shown are the defaults.
 
+[general]
+# Language of the app: "en" or "ja" (Japanese).
+#language = "en"
+
 [update]
 # Download new versions in the background and install them when wsterm quits.
 #auto = true
