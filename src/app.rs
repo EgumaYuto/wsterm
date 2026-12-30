@@ -13,6 +13,7 @@ use eframe::egui::{self, Color32, Key, KeyboardShortcut, Modifiers, RichText, Se
 use crate::model::{Model, TermId, WsId};
 use crate::process;
 use crate::session::{Session, Size};
+use crate::state::{State, Store};
 use crate::view::{self, TermView};
 
 const POLL: Duration = Duration::from_millis(700);
@@ -44,6 +45,8 @@ pub struct App {
     close_armed: Option<(TermId, Instant)>,
     error: Option<String>,
     font_size: f32,
+    /// 他の wsterm が状態を使用中なら None (復元も保存もしない)。
+    store: Option<Store>,
 }
 
 impl App {
@@ -65,14 +68,70 @@ impl App {
             close_armed: None,
             error: None,
             font_size: 13.0,
+            store: None,
         };
+        app.restore(&cc.egui_ctx);
+        if !app.model.workspaces.is_empty() {
+            return app;
+        }
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let start = std::env::current_dir().ok().filter(|d| d.parent().is_some()).or(home);
         app.open(&cc.egui_ctx, start, true);
         app
     }
 
-    fn open(&mut self, ctx: &egui::Context, cwd: Option<PathBuf>, new_workspace: bool) {
+    /// 前回の Workspace を開き直す。シェルは新しく起動し、Claude Code は起動しない。
+    fn restore(&mut self, ctx: &egui::Context) {
+        let state = match Store::default_dir().map(|dir| Store::open(&dir)) {
+            Some(Ok(Some(store))) => self.store.insert(store).load(),
+            Some(Err(e)) => Err(e),
+            Some(Ok(None)) | None => return,
+        };
+        let state = state.unwrap_or_else(|e| {
+            self.error = Some(format!("前回の Workspace を復元できませんでした: {e}"));
+            State::default()
+        });
+        if let Some(size) = state.font_size {
+            self.font_size = size.clamp(8.0, 32.0);
+        }
+        let mut active = None;
+        for (i, saved) in state.workspaces.into_iter().enumerate() {
+            let mut opened = Vec::new();
+            for tab in saved.tabs {
+                // 消えたディレクトリは、残っている一番近い親で開く。
+                let cwd = tab.cwd.and_then(|d| d.ancestors().find(|p| p.is_dir()).map(PathBuf::from));
+                if let Some(id) = self.open(ctx, cwd, opened.is_empty()) {
+                    self.model.rename_agent(id, tab.agent_name.as_deref().unwrap_or_default());
+                    opened.push(id);
+                }
+            }
+            let Some(&id) = opened.get(saved.active).or(opened.last()) else { continue };
+            self.model.focus(id);
+            let ws = &mut self.model.workspaces[self.model.active];
+            ws.name = saved.name;
+            if let Some(dir) = &ws.tabs[ws.active].cwd {
+                ws.auto_name = process::auto_name(dir);
+            }
+            if i == state.active {
+                active = Some(self.model.active);
+            }
+        }
+        self.model.select(active.unwrap_or(0));
+    }
+
+    fn save(&mut self) {
+        // シェルを起動できずに空になったときは、前回の内容を残す。
+        if self.model.workspaces.is_empty() && self.error.is_some() {
+            return;
+        }
+        if let Some(store) = &mut self.store
+            && let Err(e) = store.save(State::capture(&self.model, self.font_size))
+        {
+            self.error = Some(format!("Workspace を保存できませんでした: {e}"));
+        }
+    }
+
+    fn open(&mut self, ctx: &egui::Context, cwd: Option<PathBuf>, new_workspace: bool) -> Option<TermId> {
         self.next_id += 1;
         let id = self.next_id;
         let size = self
@@ -82,7 +141,7 @@ impl App {
             .map_or(Size { cols: 100, rows: 30, cell_w: 8, cell_h: 16 }, |s| s.size);
         let name = cwd.as_deref().map_or_else(|| "~".into(), process::auto_name);
         let wake = ctx.clone();
-        match Session::spawn(id, cwd, size, self.tx.clone(), Arc::new(move || wake.request_repaint())) {
+        match Session::spawn(id, cwd.clone(), size, self.tx.clone(), Arc::new(move || wake.request_repaint())) {
             Ok(session) => {
                 self.sessions.insert(id, session);
                 self.views.insert(id, TermView::default());
@@ -91,8 +150,15 @@ impl App {
                 } else {
                     self.model.open_in_active(id);
                 }
+                if let Some(tab) = self.model.tab_mut(id) {
+                    tab.cwd = cwd;
+                }
+                Some(id)
             }
-            Err(e) => self.error = Some(format!("シェルを起動できませんでした: {e}")),
+            Err(e) => {
+                self.error = Some(format!("シェルを起動できませんでした: {e}"));
+                None
+            }
         }
     }
 
@@ -162,10 +228,14 @@ impl App {
             let Some(pid) = session.foreground_pid() else { continue };
             // 取得できないのは root のプロセスや切り替わりの瞬間。前の状態を保つ。
             let Some(argv) = process::argv(pid) else { continue };
-            let name = process::cwd(pid).map(|d| process::auto_name(&d));
+            let cwd = process::cwd(pid);
+            let name = cwd.as_deref().map(process::auto_name);
             self.model.set_agent(id, process::is_claude(&argv), name.as_deref().unwrap_or("workspace"));
             if let Some(name) = name {
                 self.model.set_auto_name(id, name);
+            }
+            if let (Some(tab), Some(_)) = (self.model.tab_mut(id), &cwd) {
+                tab.cwd = cwd;
             }
         }
     }
@@ -348,14 +418,21 @@ impl eframe::App for App {
         if self.last_poll.elapsed() >= POLL {
             self.last_poll = Instant::now();
             self.poll_processes();
+            self.save();
         }
         ctx.request_repaint_after(POLL);
         if self.rename.is_none() {
             self.shortcuts(ctx);
         }
         if self.model.workspaces.is_empty() && self.error.is_none() {
+            self.save();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+    }
+
+    fn on_exit(&mut self) {
+        self.poll_processes();
+        self.save();
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {

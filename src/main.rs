@@ -3,6 +3,7 @@ mod input;
 mod model;
 mod process;
 mod session;
+mod state;
 mod view;
 
 use eframe::egui;

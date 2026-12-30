@@ -1,5 +1,7 @@
 //! Workspace / Agent の状態管理。UI にも PTY にも依存しない。
 
+use std::path::PathBuf;
+
 pub type TermId = u64;
 pub type WsId = u64;
 
@@ -12,6 +14,8 @@ pub struct Tab {
     pub agent_name: Option<String>,
     /// プログラムが設定した端末タイトル (OSC 0/2)。
     pub title: String,
+    /// 最後に確認できた作業ディレクトリ。
+    pub cwd: Option<PathBuf>,
 }
 
 impl Tab {

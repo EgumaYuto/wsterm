@@ -13,6 +13,14 @@ mise exec -- cargo run --release
 - タブが複数ある Workspace で `claude` を起動すると、そのタブが専用の Workspace に移る。
 - 名前は Git リポジトリ名とブランチ名から決まる。手動でつけた名前が優先される。
 
+## 復元
+
+起動すると、前回の Workspace、タブ、名前、作業ディレクトリ、文字サイズを復元する。
+シェルは新しく起動する。画面の内容は残らず、Claude Code も自動では起動しない (`claude --continue` で会話を続けられる)。
+
+- 保存先は `~/Library/Application Support/wsterm/state.json`。
+- wsterm を 2 つ以上起動した場合、復元と保存をするのは最初の 1 つだけ。
+
 ## ショートカット
 
 | キー | 動作 |
@@ -31,5 +39,6 @@ mise exec -- cargo run --release
 - `model.rs`: Workspace / Agent のルール
 - `process.rs`: 前面プロセスから Claude Code と cwd を検出
 - `session.rs`: PTY と端末エミュレーション (`alacritty_terminal`)
+- `state.rs`: Workspace の保存と復元
 - `view.rs`, `input.rs`: 描画と入力
 - `app.rs`: サイドバーとショートカット
