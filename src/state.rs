@@ -30,13 +30,19 @@ pub struct SavedWorkspace {
 pub struct SavedTab {
     pub cwd: Option<PathBuf>,
     pub agent_name: Option<String>,
+    /// Claude Code session to resume.
+    pub session: Option<String>,
 }
 
 impl State {
     pub fn capture(model: &Model, zoom: f32) -> Self {
         let workspaces = model.workspaces.iter().map(|ws| SavedWorkspace {
             name: ws.name.clone(),
-            tabs: ws.tabs.iter().map(|t| SavedTab { cwd: t.cwd.clone(), agent_name: t.agent_name.clone() }).collect(),
+            tabs: ws
+                .tabs
+                .iter()
+                .map(|t| SavedTab { cwd: t.cwd.clone(), agent_name: t.agent_name.clone(), session: t.session.clone() })
+                .collect(),
             active: ws.active,
         });
         Self { workspaces: workspaces.collect(), active: model.active, zoom }
@@ -123,9 +129,11 @@ mod tests {
         m.rename_workspace(m.workspaces[0].id, "ログイン修正");
         m.rename_agent(2, "レビュー担当");
         m.tab_mut(2).unwrap().cwd = Some("/tmp".into());
+        m.tab_mut(2).unwrap().session = Some("s".into());
         m.select(0);
         let state = State::capture(&m, 2.0);
         assert_eq!(state.workspaces[0].tabs[1].cwd.as_deref(), Some(Path::new("/tmp")));
+        assert_eq!(state.workspaces[0].tabs[1].session.as_deref(), Some("s"));
 
         let dir = temp("round-trip");
         let mut store = Store::open(&dir).unwrap().unwrap();
