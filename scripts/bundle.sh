@@ -1,0 +1,54 @@
+#!/bin/bash
+# Build dist/wsterm.app and a zip of it.
+# TARGETS: space-separated Rust targets, merged into one universal binary.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+export MACOSX_DEPLOYMENT_TARGET=11.0
+read -ra targets <<< "${TARGETS:-$(rustc -vV | sed -n 's/^host: //p')}"
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+app=dist/wsterm.app
+
+binaries=()
+for target in "${targets[@]}"; do
+  cargo build --release --locked --target "$target" --target-dir target
+  binaries+=("target/$target/release/wsterm")
+done
+
+rm -rf "$app"
+rm -f dist/wsterm-*.zip
+mkdir -p "$app/Contents/MacOS"
+lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/wsterm"
+
+# Programs run inside the terminal ask for permissions in the app's name,
+# so the usage descriptions are needed even though wsterm itself uses none.
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>io.github.egumayuto.wsterm</string>
+  <key>CFBundleName</key><string>wsterm</string>
+  <key>CFBundleExecutable</key><string>wsterm</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
+  <key>LSMinimumSystemVersion</key><string>$MACOSX_DEPLOYMENT_TARGET</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>A program running in wsterm wants to use the microphone.</string>
+  <key>NSAppleEventsUsageDescription</key><string>A program running in wsterm wants to control another app.</string>
+</dict>
+</plist>
+PLIST
+plutil -lint "$app/Contents/Info.plist"
+
+# Ad-hoc signature: Apple silicon refuses to run unsigned code.
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+
+suffix=${targets[0]%%-*}
+if [[ ${#targets[@]} -gt 1 ]]; then suffix=universal; fi
+zip="dist/wsterm-$version-macos-$suffix.zip"
+ditto -c -k --keepParent "$app" "$zip"
+echo "$zip"

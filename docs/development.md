@@ -33,3 +33,15 @@ wsterm reads the arguments of the PTY's foreground process group (`tcgetpgrp`). 
 - Do not lock `term` inside an egui `ctx` closure. The PTY thread can request a repaint while holding that lock, which risks a deadlock.
 - To fake `claude` in tests, symlink a system binary instead of copying it. macOS kills copied system binaries.
 - To try the app without touching your saved workspaces, set `HOME` to a temporary directory.
+
+## Packaging
+
+```sh
+mise exec -- scripts/bundle.sh
+```
+
+This writes `dist/wsterm.app` and a zip for the current architecture. CI does the same for every push to `main`, as a universal binary for Apple silicon and Intel; download it from the `wsterm-macos` artifact of the run.
+
+To publish a release, set `version` in `Cargo.toml`, commit it together with the updated `Cargo.lock`, and push a matching tag such as `v0.1.0`. CI attaches the zip to a GitHub release.
+
+The app has an ad-hoc signature only. It is not notarized, which would need an Apple Developer account.
