@@ -29,9 +29,9 @@ To turn this off, set `auto = false` under `[update]` in the configuration file 
 
 ## Configuration
 
-Press ⌘, to open the settings window. Changes show immediately and are saved to `~/.config/wsterm/config.toml`.
+Press ⌘, to open the settings, where you can pick a theme, font and layout. Changes show immediately and are saved to `~/.config/wsterm/config.toml`.
 
-You can also edit that file by hand, with the button in the settings window or any editor. It lists every setting with its default, and changes apply when you save. The settings window keeps your comments.
+You can also edit that file by hand, with the button in the settings or any editor. It lists every setting with its default, and changes apply when you save. The settings keep your comments.
 
 ```toml
 [font]

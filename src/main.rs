@@ -6,6 +6,7 @@ mod session;
 mod settings;
 mod state;
 mod style;
+mod themes;
 mod update;
 mod view;
 

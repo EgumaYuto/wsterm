@@ -1,15 +1,28 @@
-//! Settings window. It edits a `Style`; `App` applies and saves the result.
+//! Settings panel. It edits a `Style`; `App` applies and saves the result.
 
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
-use eframe::egui::{self, Color32, Ui};
+use eframe::egui::{
+    self, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
 
-use crate::style::{self, Style};
+use crate::style::{self, Colors, Style};
+use crate::themes::{THEMES, Theme};
+
+const WIDTH: f32 = 340.0;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Appearance,
+    Colors,
+    Update,
+}
 
 pub struct Settings {
     /// Installed monospaced font families.
     families: BTreeSet<String>,
+    tab: Tab,
 }
 
 #[derive(Default)]
@@ -26,90 +39,179 @@ impl Settings {
         let faces = db.faces().filter(|f| f.monospaced);
         // Names starting with a dot are private to macOS.
         let families = faces.filter_map(|f| f.families.first()).map(|(name, _)| name.clone());
-        Self { families: families.filter(|n| !n.starts_with('.')).collect() }
+        Self { families: families.filter(|n| !n.starts_with('.')).collect(), tab: Tab::Appearance }
     }
 
+    /// Docks to the right of the terminal, which stays visible as a live preview.
     /// `editable` is false while the file has a mistake, so that saving cannot damage it.
-    pub fn show(&self, ctx: &egui::Context, style: &mut Style, editable: bool) -> Response {
+    pub fn show(&mut self, ui: &mut Ui, style: &mut Style, editable: bool) -> Response {
         let mut response = Response::default();
         let before = style.clone();
-        let mut open = true;
-        egui::Window::new("設定")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_pos(ctx.content_rect().center() - egui::vec2(190.0, 260.0))
-            .show(ctx, |ui| {
-                if !editable {
-                    ui.label("設定ファイルに誤りがあるため、ここでは変更できません。ファイルを直してください。");
-                }
-                ui.add_enabled_ui(editable, |ui| self.fields(ui, style));
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(editable, egui::Button::new("既定値に戻す")).clicked() {
-                        *style = Style::default();
-                    }
-                    response.open_file = ui.button("ファイルを開く").clicked();
+        let frame = egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(16.0);
+        egui::Panel::right("settings").exact_size(WIDTH).resizable(false).frame(frame).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+            ui.spacing_mut().button_padding = vec2(10.0, 5.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("設定").size(18.0).strong());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    response.close = ui.button("閉じる").on_hover_text("⌘, または Esc").clicked();
                 });
             });
+            self.tabs(ui);
+            ui.add_space(4.0);
+
+            egui::Panel::bottom("settings_footer").frame(egui::Frame::new()).show_separator_line(false).show(
+                ui,
+                |ui| {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(editable, egui::Button::new("すべて既定値に戻す")).clicked() {
+                            *style = Style::default();
+                        }
+                        response.open_file = ui.button("ファイルを開く").clicked();
+                    });
+                },
+            );
+            if !editable {
+                let text = "設定ファイルに誤りがあるため、ここでは変更できません。ファイルを直してください。";
+                ui.colored_label(ui.visuals().error_fg_color, text);
+            }
+            egui::ScrollArea::vertical().id_salt(self.tab as u8).auto_shrink(false).show(ui, |ui| {
+                ui.add_enabled_ui(editable, |ui| match self.tab {
+                    Tab::Appearance => self.appearance(ui, style),
+                    Tab::Colors => colors(ui, &mut style.colors),
+                    Tab::Update => update(ui, style),
+                });
+            });
+        });
         response.changed = *style != before;
-        response.close = !open;
         response
     }
 
-    fn fields(&self, ui: &mut Ui, style: &mut Style) {
-        egui::Grid::new("settings").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-            let font = &mut style.font;
-            ui.label("フォント");
-            egui::ComboBox::from_id_salt("family").width(220.0).selected_text(font.family.clone()).show_ui(ui, |ui| {
+    fn tabs(&mut self, ui: &mut Ui) {
+        let tabs = [(Tab::Appearance, "外観"), (Tab::Colors, "配色"), (Tab::Update, "アップデート")];
+        ui.columns(tabs.len(), |columns| {
+            for (ui, (tab, label)) in columns.iter_mut().zip(tabs) {
+                let button = egui::Button::selectable(self.tab == tab, label).min_size(vec2(0.0, 28.0));
+                if ui.vertical_centered_justified(|ui| ui.add(button)).inner.clicked() {
+                    self.tab = tab;
+                }
+            }
+        });
+    }
+
+    fn appearance(&self, ui: &mut Ui, style: &mut Style) {
+        let font = &mut style.font;
+        section(ui, "文字");
+        row(ui, "フォント", |ui| {
+            egui::ComboBox::from_id_salt("family").width(190.0).selected_text(font.family.clone()).show_ui(ui, |ui| {
                 for name in &self.families {
                     ui.selectable_value(&mut font.family, name.clone(), name);
                 }
             });
-            ui.end_row();
-            slider(ui, "文字サイズ", &mut font.size, style::FONT_SIZE, 0.5);
-            slider(ui, "行の高さ", &mut font.line_height, style::LINE_HEIGHT, 0.05);
-            slider(ui, "余白", &mut style.layout.padding, style::PADDING, 1.0);
-            slider(ui, "サイドバーの幅", &mut style.layout.sidebar_width, style::SIDEBAR_WIDTH, 10.0);
-
-            let colors = &mut style.colors;
-            slider(ui, "背景の不透明度", &mut colors.background_opacity, style::OPACITY, 0.05);
-            for (label, value) in [
-                ("文字", &mut colors.foreground),
-                ("背景", &mut colors.background),
-                ("カーソル", &mut colors.cursor),
-                ("選択範囲", &mut colors.selection),
-                ("サイドバー", &mut colors.sidebar),
-                ("Claude と通知", &mut colors.accent),
-                ("補助の文字", &mut colors.muted),
-            ] {
-                ui.label(label);
-                color(ui, value);
-                ui.end_row();
-            }
-            ui.label("ANSI 16 色");
-            ui.vertical(|ui| {
-                for row in colors.ansi.chunks_mut(8) {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.spacing_mut().interact_size.x = 24.0;
-                        row.iter_mut().for_each(|c| color(ui, c));
-                    });
-                }
-            });
-            ui.end_row();
-
-            ui.label("自動アップデート");
-            ui.checkbox(&mut style.update.auto, "次の起動から反映");
-            ui.end_row();
         });
+        slider(ui, "大きさ", &mut font.size, style::FONT_SIZE, 0.5);
+        slider(ui, "行の高さ", &mut font.line_height, style::LINE_HEIGHT, 0.05);
+
+        section(ui, "ウィンドウ");
+        slider(ui, "余白", &mut style.layout.padding, style::PADDING, 1.0);
+        slider(ui, "サイドバーの幅", &mut style.layout.sidebar_width, style::SIDEBAR_WIDTH, 10.0);
+        slider(ui, "背景の不透明度", &mut style.colors.background_opacity, style::OPACITY, 0.05);
     }
 }
 
+fn colors(ui: &mut Ui, colors: &mut Colors) {
+    section(ui, "テーマ");
+    let width = (ui.available_width() - 10.0) / 2.0;
+    egui::Grid::new("themes").num_columns(2).spacing([10.0, 10.0]).show(ui, |ui| {
+        for (i, theme) in THEMES.iter().enumerate() {
+            if theme_card(ui, theme, theme.matches(colors), width) {
+                theme.apply(colors);
+            }
+            if i % 2 == 1 {
+                ui.end_row();
+            }
+        }
+    });
+    ui.add_space(4.0);
+    egui::CollapsingHeader::new("色を個別に変える").show(ui, |ui| {
+        for (label, value) in [
+            ("文字", &mut colors.foreground),
+            ("背景", &mut colors.background),
+            ("カーソル", &mut colors.cursor),
+            ("選択範囲", &mut colors.selection),
+            ("サイドバー", &mut colors.sidebar),
+            ("Claude と通知", &mut colors.accent),
+            ("補助の文字", &mut colors.muted),
+        ] {
+            row(ui, label, |ui| color(ui, value));
+        }
+        ui.label("ANSI 16 色");
+        for row in colors.ansi.chunks_mut(8) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().interact_size.x = 28.0;
+                row.iter_mut().for_each(|c| color(ui, c));
+            });
+        }
+    });
+}
+
+fn update(ui: &mut Ui, style: &mut Style) {
+    section(ui, "アップデート");
+    row(ui, "現在のバージョン", |ui| {
+        ui.label(env!("CARGO_PKG_VERSION"));
+    });
+    ui.checkbox(&mut style.update.auto, "自動でアップデートする");
+    let note = "新しい版を裏でダウンロードし、終了したときに入れ替えます。オン・オフの変更は次の起動から反映されます。";
+    ui.add(egui::Label::new(RichText::new(note).color(style.colors.muted)).wrap());
+}
+
+/// A small preview of the theme. Returns true when clicked.
+fn theme_card(ui: &mut Ui, theme: &Theme, selected: bool, width: f32) -> bool {
+    let c = theme.colors();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 58.0), Sense::click());
+    let radius = CornerRadius::same(6);
+    let painter = ui.painter();
+    painter.rect_filled(rect, radius, c.background);
+    let stroke = if selected {
+        Stroke::new(2.0, c.accent)
+    } else {
+        let strength = if response.hovered() { 0.5 } else { 0.2 };
+        Stroke::new(1.0, c.background.lerp_to_gamma(c.foreground, strength))
+    };
+    painter.rect_stroke(rect, radius, stroke, StrokeKind::Inside);
+    let font = FontId::proportional(13.0);
+    painter.text(rect.left_top() + vec2(10.0, 9.0), Align2::LEFT_TOP, theme.name, font, c.foreground);
+    for (i, color) in c.ansi[1..7].iter().enumerate() {
+        painter.circle_filled(pos2(rect.left() + 15.0 + i as f32 * 16.0, rect.bottom() - 15.0), 5.0, *color);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+fn section(ui: &mut Ui, title: &str) {
+    ui.add_space(10.0);
+    ui.label(RichText::new(title).size(12.0).color(ui.visuals().text_color().gamma_multiply(0.6)));
+}
+
+/// A label on the left and a control on the right.
+fn row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
+    // A fixed height keeps the label and the control on the same center line.
+    let size = vec2(ui.available_width(), 28.0);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_height(size.y);
+        ui.label(label);
+        ui.with_layout(Layout::right_to_left(Align::Center), control);
+    });
+}
+
 fn slider(ui: &mut Ui, label: &str, value: &mut f32, range: RangeInclusive<f32>, step: f64) {
-    ui.label(label);
-    ui.add(egui::Slider::new(value, range).step_by(step));
-    ui.end_row();
+    row(ui, label, |ui| {
+        ui.spacing_mut().slider_width = 130.0;
+        let speed = step / 4.0;
+        ui.add_sized([50.0, 24.0], egui::DragValue::new(value).range(range.clone()).speed(speed).max_decimals(2));
+        ui.add(egui::Slider::new(value, range).step_by(step).show_value(false).trailing_fill(true));
+    });
 }
 
 fn color(ui: &mut Ui, value: &mut Color32) {

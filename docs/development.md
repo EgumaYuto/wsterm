@@ -19,7 +19,8 @@ wsterm supports macOS only: process detection and font paths depend on it.
 - `src/session.rs`: PTY and terminal emulation (`alacritty_terminal`); one `Session` per shell
 - `src/state.rs`: saves and restores workspaces
 - `src/update.rs`: downloads, verifies and installs new releases
-- `src/settings.rs`: settings window
+- `src/settings.rs`: settings panel
+- `src/themes.rs`: color themes offered in the settings
 - `src/style.rs`: reads and edits the configuration file; `src/config.toml` is the template written on first use
 - `src/view.rs`: grid rendering, keyboard, IME and mouse handling
 - `src/input.rs`: converts keys and pasted text to bytes
