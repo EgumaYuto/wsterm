@@ -4,6 +4,8 @@
 
 A macOS terminal for working alongside Claude Code.
 
+For a full guide, see [docs/usage.md](docs/usage.md).
+
 ## Install
 
 wsterm runs on macOS 11 or later, on Apple silicon and Intel.
