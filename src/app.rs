@@ -1,0 +1,374 @@
+//! ウィンドウ全体: サイドバー、タブ、ショートカット。
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+use alacritty_terminal::event::Event as TermEvent;
+use alacritty_terminal::vte::ansi::Rgb;
+use eframe::egui::text::{CCursor, CCursorRange};
+use eframe::egui::{self, Color32, Key, KeyboardShortcut, Modifiers, RichText, Sense, Ui, vec2};
+
+use crate::model::{Model, TermId, WsId};
+use crate::process;
+use crate::session::{Session, Size};
+use crate::view::{self, TermView};
+
+const POLL: Duration = Duration::from_millis(700);
+const ACCENT: Color32 = Color32::from_rgb(0xd9, 0x8a, 0x5f);
+const MUTED: Color32 = Color32::from_rgb(0x8b, 0x92, 0xa0);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Workspace(WsId),
+    Agent(TermId),
+}
+
+struct Rename {
+    target: Target,
+    text: String,
+    started: bool,
+}
+
+pub struct App {
+    model: Model,
+    sessions: HashMap<TermId, Session>,
+    views: HashMap<TermId, TermView>,
+    next_id: TermId,
+    tx: mpsc::Sender<(TermId, TermEvent)>,
+    rx: mpsc::Receiver<(TermId, TermEvent)>,
+    last_poll: Instant,
+    rename: Option<Rename>,
+    /// Agent 実行中に閉じようとした端末と時刻 (2 回目で閉じる)。
+    close_armed: Option<(TermId, Instant)>,
+    error: Option<String>,
+    font_size: f32,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        view::install_fonts(&cc.egui_ctx);
+        cc.egui_ctx.set_theme(egui::Theme::Dark);
+        // Cmd +/- は画面全体ではなく端末の文字サイズに使う。
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        let (tx, rx) = mpsc::channel();
+        let mut app = Self {
+            model: Model::default(),
+            sessions: HashMap::new(),
+            views: HashMap::new(),
+            next_id: 0,
+            tx,
+            rx,
+            last_poll: Instant::now(),
+            rename: None,
+            close_armed: None,
+            error: None,
+            font_size: 13.0,
+        };
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let start = std::env::current_dir().ok().filter(|d| d.parent().is_some()).or(home);
+        app.open(&cc.egui_ctx, start, true);
+        app
+    }
+
+    fn open(&mut self, ctx: &egui::Context, cwd: Option<PathBuf>, new_workspace: bool) {
+        self.next_id += 1;
+        let id = self.next_id;
+        let size = self
+            .model
+            .active_term()
+            .and_then(|t| self.sessions.get(&t))
+            .map_or(Size { cols: 100, rows: 30, cell_w: 8, cell_h: 16 }, |s| s.size);
+        let name = cwd.as_deref().map_or_else(|| "~".into(), process::auto_name);
+        let wake = ctx.clone();
+        match Session::spawn(id, cwd, size, self.tx.clone(), Arc::new(move || wake.request_repaint())) {
+            Ok(session) => {
+                self.sessions.insert(id, session);
+                self.views.insert(id, TermView::default());
+                if new_workspace {
+                    self.model.open_in_new_workspace(id, &name);
+                } else {
+                    self.model.open_in_active(id);
+                }
+            }
+            Err(e) => self.error = Some(format!("シェルを起動できませんでした: {e}")),
+        }
+    }
+
+    fn active_cwd(&self) -> Option<PathBuf> {
+        let session = self.sessions.get(&self.model.active_term()?)?;
+        process::cwd(session.foreground_pid()?)
+    }
+
+    fn close(&mut self, id: TermId) {
+        self.model.close(id);
+        self.sessions.remove(&id);
+        self.views.remove(&id);
+    }
+
+    fn request_close(&mut self, id: TermId) {
+        let running = self.model.tab_mut(id).is_some_and(|t| t.agent);
+        let confirmed = self.close_armed.is_some_and(|(t, at)| t == id && at.elapsed() < Duration::from_secs(3));
+        if running && !confirmed {
+            self.close_armed = Some((id, Instant::now()));
+        } else {
+            self.close(id);
+        }
+    }
+
+    fn start_rename(&mut self, target: Target) {
+        let text = match target {
+            Target::Workspace(id) => self.model.workspaces.iter().find(|w| w.id == id).map(|w| w.label().to_owned()),
+            Target::Agent(id) => self.model.tab_mut(id).map(|t| t.agent_label().to_owned()),
+        };
+        self.rename = text.map(|text| Rename { target, text, started: false });
+    }
+
+    fn drain_events(&mut self, ctx: &egui::Context) {
+        while let Ok((id, event)) = self.rx.try_recv() {
+            match event {
+                TermEvent::Title(title) => {
+                    if let Some(tab) = self.model.tab_mut(id) {
+                        tab.title = title;
+                    }
+                }
+                TermEvent::ResetTitle => {
+                    if let Some(tab) = self.model.tab_mut(id) {
+                        tab.title.clear();
+                    }
+                }
+                TermEvent::ClipboardStore(_, text) => ctx.copy_text(text),
+                TermEvent::ColorRequest(index, format) => {
+                    if let Some(s) = self.sessions.get(&id) {
+                        let c = view::indexed(index, s.term.lock().colors());
+                        s.write(format(Rgb { r: c.r(), g: c.g(), b: c.b() }).into_bytes());
+                    }
+                }
+                TermEvent::TextAreaSizeRequest(format) => {
+                    if let Some(s) = self.sessions.get(&id) {
+                        s.write(format(s.size.into()).into_bytes());
+                    }
+                }
+                TermEvent::Exit | TermEvent::ChildExit(_) => self.close(id),
+                _ => {}
+            }
+        }
+    }
+
+    /// 前面プロセスを見て、Claude Code の起動・終了と Workspace 名を更新する。
+    fn poll_processes(&mut self) {
+        for (&id, session) in &self.sessions {
+            let Some(pid) = session.foreground_pid() else { continue };
+            // 取得できないのは root のプロセスや切り替わりの瞬間。前の状態を保つ。
+            let Some(argv) = process::argv(pid) else { continue };
+            let name = process::cwd(pid).map(|d| process::auto_name(&d));
+            self.model.set_agent(id, process::is_claude(&argv), name.as_deref().unwrap_or("workspace"));
+            if let Some(name) = name {
+                self.model.set_auto_name(id, name);
+            }
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        let cmd = Modifiers::COMMAND;
+        let shift = cmd | Modifiers::SHIFT;
+        let hit = |m, k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
+
+        // consume_shortcut は余分な Shift を許すため、Shift つきを先に調べる。
+        if hit(shift, Key::R) {
+            if let Some(tab) = self.model.active_tab().filter(|t| t.agent) {
+                self.start_rename(Target::Agent(tab.id));
+            }
+        } else if hit(cmd, Key::R)
+            && let Some(ws) = self.model.workspaces.get(self.model.active)
+        {
+            self.start_rename(Target::Workspace(ws.id));
+        }
+        if hit(shift, Key::CloseBracket) || hit(shift, Key::CloseCurlyBracket) {
+            self.model.cycle(1);
+        }
+        if hit(shift, Key::OpenBracket) || hit(shift, Key::OpenCurlyBracket) {
+            self.model.cycle(-1);
+        }
+        if hit(cmd, Key::T) {
+            self.open(ctx, self.active_cwd(), true);
+        }
+        if hit(cmd, Key::D) {
+            self.open(ctx, self.active_cwd(), false);
+        }
+        if hit(cmd, Key::W)
+            && let Some(id) = self.model.active_term()
+        {
+            self.request_close(id);
+        }
+        if hit(cmd, Key::Plus) || hit(cmd, Key::Equals) {
+            self.font_size = (self.font_size + 1.0).min(32.0);
+        }
+        if hit(cmd, Key::Minus) {
+            self.font_size = (self.font_size - 1.0).max(8.0);
+        }
+        let digits =
+            [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+        for (i, key) in digits.into_iter().enumerate() {
+            if hit(cmd, key) {
+                self.model.select(i);
+            }
+        }
+    }
+
+    /// 編集中なら入力欄を描いて true を返す。
+    fn rename_field(&mut self, ui: &mut Ui, target: Target) -> bool {
+        let Some(rename) = self.rename.as_mut().filter(|r| r.target == target) else { return false };
+        let mut output = egui::TextEdit::singleline(&mut rename.text).desired_width(f32::INFINITY).show(ui);
+        if !rename.started {
+            rename.started = true;
+            output.response.request_focus();
+            let all = CCursorRange::two(CCursor::new(0), CCursor::new(rename.text.chars().count()));
+            output.state.cursor.set_char_range(Some(all));
+            output.state.store(ui.ctx(), output.response.id);
+        } else if output.response.lost_focus() {
+            let rename = self.rename.take().unwrap();
+            if !ui.input(|i| i.key_pressed(Key::Escape)) {
+                match target {
+                    Target::Workspace(id) => self.model.rename_workspace(id, &rename.text),
+                    Target::Agent(id) => self.model.rename_agent(id, &rename.text),
+                }
+            }
+        }
+        true
+    }
+
+    fn sidebar(&mut self, ui: &mut Ui) {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Workspaces").color(MUTED).small());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("+").on_hover_text("新規ターミナル (⌘T)").clicked() {
+                    self.open(ui.ctx(), self.active_cwd(), true);
+                }
+            });
+        });
+        ui.add_space(4.0);
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (i, ws) in self.model.workspaces.clone().into_iter().enumerate() {
+                let active = i == self.model.active;
+                let target = Target::Workspace(ws.id);
+                if !self.rename_field(ui, target) {
+                    let r = row(ui, active, 0.0, RichText::new(ws.label()).strong(), None)
+                        .on_hover_text("ダブルクリックで名前を変更 (⌘R)");
+                    if r.clicked() {
+                        self.model.select(i);
+                    }
+                    if r.double_clicked() {
+                        self.start_rename(target);
+                    }
+                }
+                for tab in ws.tabs.iter().filter(|t| t.agent) {
+                    let target = Target::Agent(tab.id);
+                    if self.rename_field(ui, target) {
+                        continue;
+                    }
+                    let name = RichText::new(format!("● {}", tab.agent_label())).color(ACCENT);
+                    let r =
+                        row(ui, false, 12.0, name, Some(&tab.title)).on_hover_text("ダブルクリックで名前を変更 (⇧⌘R)");
+                    if r.clicked() {
+                        self.model.focus(tab.id);
+                    }
+                    if r.double_clicked() {
+                        self.start_rename(target);
+                    }
+                }
+                ui.add_space(4.0);
+            }
+        });
+    }
+
+    fn notices(&mut self, ui: &mut Ui) {
+        if let Some((id, at)) = self.close_armed {
+            if at.elapsed() < Duration::from_secs(3) && self.sessions.contains_key(&id) {
+                ui.colored_label(ACCENT, "Claude Code が実行中です。閉じるにはもう一度 ⌘W を押してください。");
+            } else {
+                self.close_armed = None;
+            }
+        }
+        if let Some(error) = &self.error {
+            let dismissed = ui.colored_label(Color32::LIGHT_RED, error).interact(Sense::click()).clicked();
+            if dismissed {
+                self.error = None;
+            }
+        }
+    }
+
+    fn tabs(&mut self, ui: &mut Ui) {
+        let Some(ws) = self.model.workspaces.get(self.model.active) else { return };
+        if ws.tabs.len() < 2 {
+            return;
+        }
+        let mut chosen = None;
+        ui.horizontal(|ui| {
+            for (i, tab) in ws.tabs.iter().enumerate() {
+                let label: String = tab.tab_label().chars().take(24).collect();
+                if ui.selectable_label(i == ws.active, label).clicked() {
+                    chosen = Some(tab.id);
+                }
+            }
+        });
+        if let Some(id) = chosen {
+            self.model.focus(id);
+        }
+    }
+}
+
+/// サイドバーの 1 行。長い文字列は省略する。
+fn row(ui: &mut Ui, active: bool, indent: f32, name: RichText, detail: Option<&str>) -> egui::Response {
+    let detail = detail.filter(|d| !d.is_empty());
+    let height = if detail.is_some() { 36.0 } else { 22.0 };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    if active || response.hovered() {
+        let alpha = if active { 28 } else { 12 };
+        ui.painter().rect_filled(rect, 4.0, Color32::from_white_alpha(alpha));
+    }
+    let mut inner = rect.shrink2(vec2(6.0, 2.0));
+    inner.min.x += indent;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.add(egui::Label::new(name).truncate().selectable(false));
+        if let Some(detail) = detail {
+            ui.add(egui::Label::new(RichText::new(detail).small().color(MUTED)).truncate().selectable(false));
+        }
+    });
+    response
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.drain_events(ctx);
+        if self.last_poll.elapsed() >= POLL {
+            self.last_poll = Instant::now();
+            self.poll_processes();
+        }
+        ctx.request_repaint_after(POLL);
+        if self.rename.is_none() {
+            self.shortcuts(ctx);
+        }
+        if self.model.workspaces.is_empty() && self.error.is_none() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        // サイドバーより先に決める。名前を確定した Enter を、同じフレームで端末に渡さないため。
+        let focused = self.rename.is_none();
+        egui::Panel::left("sidebar").default_size(220.0).show(ui, |ui| self.sidebar(ui));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(view::BG)).show(ui, |ui| {
+            self.notices(ui);
+            self.tabs(ui);
+            let Some(id) = self.model.active_term() else { return };
+            if let (Some(session), Some(view)) = (self.sessions.get_mut(&id), self.views.get_mut(&id)) {
+                view.show(ui, session, self.font_size, focused);
+            }
+        });
+    }
+}

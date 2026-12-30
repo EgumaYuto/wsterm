@@ -1,0 +1,367 @@
+//! 端末グリッドの描画と、キーボード・マウス入力。
+
+use std::sync::Arc;
+
+use alacritty_terminal::grid::Scroll;
+use alacritty_terminal::index::{Column, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::color::Colors;
+use alacritty_terminal::term::{TermMode, point_to_viewport, viewport_to_point};
+use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
+use eframe::egui::{
+    self, Align2, Color32, Event, EventFilter, FontFamily, FontId, IMEPurpose, ImeEvent, Pos2, Rect, Sense, Stroke,
+    StrokeKind, Ui, Vec2, output::IMEOutput, vec2,
+};
+
+use crate::input;
+use crate::session::{Session, Size};
+
+pub const FG: Color32 = Color32::from_rgb(0xd8, 0xda, 0xe0);
+pub const BG: Color32 = Color32::from_rgb(0x16, 0x18, 0x1d);
+const SELECTION: Color32 = Color32::from_rgb(0x36, 0x46, 0x66);
+const PADDING: f32 = 6.0;
+
+const ANSI: [u32; 16] = [
+    0x2a2e37, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xc8ccd4, //
+    0x6b7280, 0xf28b93, 0xb5dc97, 0xf2d399, 0x8ac6f8, 0xd99bea, 0x7fd0da, 0xffffff,
+];
+
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let bold = FontFamily::Name("bold".into());
+    let mut mono = fonts.families[&FontFamily::Monospace].clone();
+    let mut bold_list = mono.clone();
+    let mut load = |name: &str, path: &str, index: u32| {
+        let mut data = egui::FontData::from_owned(std::fs::read(path).ok()?);
+        data.index = index;
+        fonts.font_data.insert(name.to_owned(), Arc::new(data));
+        Some(name.to_owned())
+    };
+    let menlo = load("menlo", "/System/Library/Fonts/Menlo.ttc", 0);
+    let menlo_bold = load("menlo-bold", "/System/Library/Fonts/Menlo.ttc", 1);
+    let kanji = load("hiragino", "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", 0);
+    let kanji_bold = load("hiragino-bold", "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc", 0);
+    let symbols = load("symbols", "/System/Library/Fonts/Apple Symbols.ttf", 0);
+
+    mono.splice(0..0, [menlo, kanji.clone(), symbols.clone()].into_iter().flatten());
+    bold_list.splice(0..0, [menlo_bold, kanji_bold, symbols.clone()].into_iter().flatten());
+    fonts.families.insert(FontFamily::Monospace, mono);
+    fonts.families.insert(bold, bold_list);
+    let ui_fonts = fonts.families.get_mut(&FontFamily::Proportional).unwrap();
+    ui_fonts.extend([kanji, symbols].into_iter().flatten());
+    ctx.set_fonts(fonts);
+}
+
+fn hex(v: u32) -> Color32 {
+    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+fn palette(i: usize) -> Color32 {
+    match i {
+        0..16 => hex(ANSI[i]),
+        16..232 => {
+            let c = |n: usize| if n == 0 { 0 } else { (55 + 40 * n) as u8 };
+            let i = i - 16;
+            Color32::from_rgb(c(i / 36), c(i / 6 % 6), c(i % 6))
+        }
+        232..=255 => Color32::from_gray((8 + 10 * (i - 232)) as u8),
+        257 | 268 => BG,
+        // Dim 色 (259..267) は元の 8 色を暗くする。
+        259..=266 => hex(ANSI[i - 259]).lerp_to_gamma(Color32::BLACK, 0.3),
+        _ => FG,
+    }
+}
+
+pub fn indexed(i: usize, colors: &Colors) -> Color32 {
+    match colors[i] {
+        Some(Rgb { r, g, b }) => Color32::from_rgb(r, g, b),
+        None => palette(i),
+    }
+}
+
+fn resolve(color: Color, colors: &Colors) -> Color32 {
+    match color {
+        Color::Spec(Rgb { r, g, b }) => Color32::from_rgb(r, g, b),
+        Color::Indexed(i) => indexed(i as usize, colors),
+        Color::Named(n) => indexed(n as usize, colors),
+    }
+}
+
+#[derive(Default)]
+pub struct TermView {
+    /// 変換中の文字列。
+    preedit: String,
+    scroll: f32,
+    /// マウスボタンの押下をプログラム側に渡しているか。
+    reporting: bool,
+}
+
+impl TermView {
+    pub fn cell_size(ctx: &egui::Context, font_size: f32) -> Vec2 {
+        ctx.fonts_mut(|f| {
+            let font = FontId::monospace(font_size);
+            let run = f.layout_no_wrap("M".repeat(100), font.clone(), FG);
+            vec2(run.size().x / 100.0, f.row_height(&font).ceil())
+        })
+    }
+
+    /// `focused` が false の間 (名前の編集中など) はキー入力を受け取らない。
+    pub fn show(&mut self, ui: &mut Ui, session: &mut Session, font_size: f32, focused: bool) {
+        let ctx = ui.ctx().clone();
+        let cell = Self::cell_size(&ctx, font_size);
+        let (outer, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let area = outer.shrink(PADDING);
+        session.resize(Size {
+            cols: ((area.width() / cell.x) as usize).max(2),
+            rows: ((area.height() / cell.y) as usize).max(1),
+            cell_w: cell.x.round() as u16,
+            cell_h: cell.y as u16,
+        });
+
+        if focused {
+            if !response.has_focus() {
+                response.request_focus();
+            }
+            let filter = EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true };
+            ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
+            self.keyboard(ui, session);
+        } else {
+            self.preedit.clear();
+        }
+        self.mouse(ui, session, &response, area, cell);
+        let cursor = self.paint(ui, session, outer, area, cell, font_size, focused);
+
+        if focused {
+            ui.output_mut(|o| {
+                o.ime = Some(IMEOutput {
+                    purpose: IMEPurpose::Terminal,
+                    rect: area,
+                    cursor_rect: cursor,
+                    should_interrupt_composition: false,
+                });
+            });
+        }
+    }
+
+    fn keyboard(&mut self, ui: &Ui, session: &Session) {
+        let events = ui.input(|i| i.events.clone());
+        let mode = *session.term.lock().mode();
+        // 変換中・確定直後の Enter や矢印は IME のもの。端末には送らない。
+        let ime_busy = !self.preedit.is_empty() || events.iter().any(|e| matches!(e, Event::Ime(_)));
+        for event in events {
+            let bytes = match event {
+                Event::Ime(ImeEvent::Preedit { text, .. }) => {
+                    self.preedit = text;
+                    continue;
+                }
+                Event::Ime(ImeEvent::Commit(text)) => {
+                    self.preedit.clear();
+                    text.into_bytes()
+                }
+                Event::Text(text) => text.into_bytes(),
+                Event::Paste(text) => input::encode_paste(&text, mode.contains(TermMode::BRACKETED_PASTE)),
+                // 画像はバイト列で送れない。Ctrl+V を送り、Claude Code に読み取らせる。
+                Event::PasteImage(_) => vec![0x16],
+                Event::Copy => {
+                    if let Some(text) = session.term.lock().selection_to_string() {
+                        ui.ctx().copy_text(text);
+                    }
+                    continue;
+                }
+                Event::Key { key, pressed: true, modifiers, .. } if !ime_busy => {
+                    match input::encode_key(key, modifiers, mode.contains(TermMode::APP_CURSOR)) {
+                        Some(bytes) => bytes,
+                        None => continue,
+                    }
+                }
+                _ => continue,
+            };
+            let mut term = session.term.lock();
+            term.selection = None;
+            term.scroll_display(Scroll::Bottom);
+            drop(term);
+            session.write(bytes);
+        }
+    }
+
+    fn mouse(&mut self, ui: &Ui, session: &Session, response: &egui::Response, area: Rect, cell: Vec2) {
+        let Some(pos) = response.interact_pointer_pos().or(response.hover_pos()) else { return };
+        let size = session.size;
+        let x = ((pos.x - area.left()) / cell.x).max(0.0);
+        let y = ((pos.y - area.top()) / cell.y).max(0.0);
+        let viewport = Point::new((y as usize).min(size.rows - 1), Column((x as usize).min(size.cols - 1)));
+        let side = if x.fract() < 0.5 { Side::Left } else { Side::Right };
+        let shift = ui.input(|i| i.modifiers.shift);
+        let mode = *session.term.lock().mode();
+        let sgr = mode.contains(TermMode::SGR_MOUSE) && mode.intersects(TermMode::MOUSE_MODE) && !shift;
+        let report = |button: u8, press: bool| {
+            let (col, row) = (viewport.column.0 + 1, viewport.line + 1);
+            let end = if press { 'M' } else { 'm' };
+            session.write(format!("\x1b[<{button};{col};{row}{end}").into_bytes());
+        };
+
+        if response.contains_pointer() {
+            self.scroll += ui.input(|i| i.smooth_scroll_delta().y) / cell.y;
+            let lines = self.scroll.trunc();
+            self.scroll -= lines;
+            let lines = lines as i32;
+            if lines != 0 {
+                let up = lines > 0;
+                if sgr {
+                    (0..lines.abs()).for_each(|_| report(if up { 64 } else { 65 }, true));
+                } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+                    let key: &[u8] = if up { b"\x1b[A" } else { b"\x1b[B" };
+                    session.write(key.repeat(lines.unsigned_abs() as usize));
+                } else {
+                    session.term.lock().scroll_display(Scroll::Delta(lines));
+                }
+            }
+        }
+
+        let (pressed, released) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released()));
+        if sgr && pressed && response.contains_pointer() {
+            self.reporting = true;
+            report(0, true);
+        } else if self.reporting {
+            if released {
+                self.reporting = false;
+                report(0, false);
+            } else if response.dragged()
+                && response.drag_delta() != Vec2::ZERO
+                && mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION)
+            {
+                report(32, true);
+            }
+        } else {
+            let mut term = session.term.lock();
+            let point = viewport_to_point(term.grid().display_offset(), viewport);
+            if response.triple_clicked() {
+                term.selection = Some(Selection::new(SelectionType::Lines, point, side));
+            } else if response.double_clicked() {
+                term.selection = Some(Selection::new(SelectionType::Semantic, point, side));
+            } else if pressed && response.contains_pointer() {
+                term.selection = Some(Selection::new(SelectionType::Simple, point, side));
+            } else if response.dragged()
+                && let Some(selection) = &mut term.selection
+            {
+                selection.update(point, side);
+            }
+        }
+    }
+
+    /// 描画して、カーソルの矩形を返す。
+    #[expect(clippy::too_many_arguments)]
+    fn paint(
+        &self,
+        ui: &Ui,
+        session: &Session,
+        outer: Rect,
+        area: Rect,
+        cell: Vec2,
+        font_size: f32,
+        focused: bool,
+    ) -> Rect {
+        let painter = ui.painter_at(outer);
+        let regular = FontId::monospace(font_size);
+        let bold = FontId::new(font_size, FontFamily::Name("bold".into()));
+
+        let term = session.term.lock();
+        let content = term.renderable_content();
+        let (colors, offset) = (content.colors, content.display_offset);
+        let default_bg = indexed(NamedColor::Background as usize, colors);
+        painter.rect_filled(outer, 0.0, default_bg);
+
+        let rect_at = |line: usize, col: usize, width: usize| {
+            let min = area.min + vec2(col as f32 * cell.x, line as f32 * cell.y);
+            Rect::from_min_size(min, vec2(width as f32 * cell.x, cell.y))
+        };
+        let cursor_at = point_to_viewport(offset, content.cursor.point).filter(|p| p.line < session.size.rows);
+        let block = focused && content.cursor.shape == CursorShape::Block && self.preedit.is_empty();
+        let mut texts: Vec<(Rect, String, bool, Color32)> = Vec::new();
+
+        for item in content.display_iter {
+            let Some(at) = point_to_viewport(offset, item.point) else { continue };
+            let flags = item.flags;
+            if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let rect = rect_at(at.line, at.column.0, if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 });
+            let mut fg = resolve(item.fg, colors);
+            let mut bg = resolve(item.bg, colors);
+            if flags.contains(Flags::DIM) {
+                fg = fg.lerp_to_gamma(bg, 0.4);
+            }
+            if flags.contains(Flags::INVERSE) {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            if content.selection.is_some_and(|s| s.contains(item.point)) {
+                bg = SELECTION;
+            }
+            if block && cursor_at == Some(at) {
+                (fg, bg) = (default_bg, FG);
+            }
+            if bg != default_bg {
+                painter.rect_filled(rect, 0.0, bg);
+            }
+            if flags.intersects(Flags::ALL_UNDERLINES) {
+                painter.hline(rect.x_range(), rect.bottom() - 1.5, Stroke::new(1.0, fg));
+            }
+            if flags.contains(Flags::STRIKEOUT) {
+                painter.hline(rect.x_range(), rect.center().y, Stroke::new(1.0, fg));
+            }
+            if flags.contains(Flags::HIDDEN) || item.c == ' ' || item.c == '\t' {
+                continue;
+            }
+            let is_bold = flags.contains(Flags::BOLD);
+            // 隣り合う同じ書式の ASCII はまとめて描く。それ以外は桁がずれないよう 1 文字ずつ。
+            if item.c.is_ascii()
+                && let Some((run, text, b, color)) = texts.last_mut()
+                && text.is_ascii()
+                && (*b, *color) == (is_bold, fg)
+                && run.top() == rect.top()
+                && (run.right() - rect.left()).abs() < 0.01
+            {
+                text.push(item.c);
+                *run = run.union(rect);
+                continue;
+            }
+            // Claude Code の ⏺ は絵文字フォントに落ちるので、同じ形の文字で描く。
+            let mut text = String::from(if item.c == '⏺' { '●' } else { item.c });
+            text.extend(item.zerowidth().into_iter().flatten());
+            texts.push((rect, text, is_bold, fg));
+        }
+        let cursor_shape = content.cursor.shape;
+        drop(term);
+
+        for (rect, text, is_bold, color) in texts {
+            let font = if is_bold { &bold } else { &regular };
+            let (pos, align) = if text.is_ascii() {
+                (rect.left_top(), Align2::LEFT_TOP)
+            } else {
+                (rect.center_top(), Align2::CENTER_TOP)
+            };
+            painter.text(pos, align, text, font.clone(), color);
+        }
+
+        let Some(at) = cursor_at else { return Rect::from_min_size(area.left_bottom(), Vec2::ZERO) };
+        let cursor = rect_at(at.line, at.column.0, 1);
+        match cursor_shape {
+            CursorShape::Hidden => {}
+            CursorShape::Beam => drop(painter.rect_filled(cursor.with_max_x(cursor.left() + 2.0), 0.0, FG)),
+            CursorShape::Underline => drop(painter.rect_filled(cursor.with_min_y(cursor.bottom() - 2.0), 0.0, FG)),
+            _ if block => {}
+            _ => drop(painter.rect_stroke(cursor, 0.0, Stroke::new(1.0, FG), StrokeKind::Inside)),
+        }
+        if self.preedit.is_empty() {
+            return cursor;
+        }
+        let galley = painter.layout_no_wrap(self.preedit.clone(), regular, FG);
+        let x = cursor.left().min(area.right() - galley.size().x).max(area.left());
+        let rect = Rect::from_min_size(Pos2::new(x, cursor.top()), vec2(galley.size().x, cell.y));
+        painter.rect_filled(rect, 0.0, SELECTION);
+        painter.hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, FG));
+        painter.galley(rect.min, galley, FG);
+        rect
+    }
+}

@@ -1,0 +1,276 @@
+//! Workspace / Agent の状態管理。UI にも PTY にも依存しない。
+
+pub type TermId = u64;
+pub type WsId = u64;
+
+#[derive(Debug, Clone, Default)]
+pub struct Tab {
+    pub id: TermId,
+    /// Claude Code が動いている間だけ true。
+    pub agent: bool,
+    /// ユーザーがつけた Agent 名。Agent を再起動しても残る。
+    pub agent_name: Option<String>,
+    /// プログラムが設定した端末タイトル (OSC 0/2)。
+    pub title: String,
+}
+
+impl Tab {
+    fn new(id: TermId) -> Self {
+        Self { id, ..Default::default() }
+    }
+
+    pub fn agent_label(&self) -> &str {
+        self.agent_name.as_deref().unwrap_or("Claude")
+    }
+
+    pub fn tab_label(&self) -> &str {
+        if self.agent {
+            self.agent_label()
+        } else if self.title.is_empty() {
+            "shell"
+        } else {
+            // シェルのタイトルは大抵パスなので、末尾だけを見せる。
+            self.title.rsplit('/').find(|s| !s.is_empty()).unwrap_or(&self.title)
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Workspace {
+    pub id: WsId,
+    /// ユーザーがつけた名前。None なら auto_name を使う。
+    pub name: Option<String>,
+    /// リポジトリ名やディレクトリ名から決まる名前。
+    pub auto_name: String,
+    pub tabs: Vec<Tab>,
+    pub active: usize,
+}
+
+impl Workspace {
+    pub fn label(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.auto_name)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Model {
+    pub workspaces: Vec<Workspace>,
+    pub active: usize,
+    next_ws: WsId,
+}
+
+fn clean(name: &str) -> Option<String> {
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+impl Model {
+    fn new_ws(&mut self, tab: Tab, auto_name: &str) -> Workspace {
+        self.next_ws += 1;
+        Workspace { id: self.next_ws, name: None, auto_name: auto_name.to_owned(), tabs: vec![tab], active: 0 }
+    }
+
+    /// 新規ターミナル: Workspace を自動作成して、その中に置く。
+    pub fn open_in_new_workspace(&mut self, id: TermId, auto_name: &str) {
+        let ws = self.new_ws(Tab::new(id), auto_name);
+        self.workspaces.push(ws);
+        self.active = self.workspaces.len() - 1;
+    }
+
+    /// 今の Workspace にタブを追加する。
+    pub fn open_in_active(&mut self, id: TermId) {
+        if let Some(ws) = self.workspaces.get_mut(self.active) {
+            ws.tabs.push(Tab::new(id));
+            ws.active = ws.tabs.len() - 1;
+        }
+    }
+
+    fn find(&self, id: TermId) -> Option<(usize, usize)> {
+        self.workspaces.iter().enumerate().find_map(|(w, ws)| ws.tabs.iter().position(|t| t.id == id).map(|t| (w, t)))
+    }
+
+    pub fn tab_mut(&mut self, id: TermId) -> Option<&mut Tab> {
+        let (w, t) = self.find(id)?;
+        Some(&mut self.workspaces[w].tabs[t])
+    }
+
+    pub fn active_tab(&self) -> Option<&Tab> {
+        let ws = self.workspaces.get(self.active)?;
+        ws.tabs.get(ws.active)
+    }
+
+    pub fn active_term(&self) -> Option<TermId> {
+        self.active_tab().map(|t| t.id)
+    }
+
+    pub fn focus(&mut self, id: TermId) {
+        if let Some((w, t)) = self.find(id) {
+            self.active = w;
+            self.workspaces[w].active = t;
+        }
+    }
+
+    /// Claude Code の起動・終了を反映する。
+    ///
+    /// 起動したターミナルが他のタブと同居している場合は、専用の Workspace を
+    /// 作って移す。単独ならその Workspace をそのまま使う。
+    pub fn set_agent(&mut self, id: TermId, running: bool, auto_name: &str) {
+        let Some((w, t)) = self.find(id) else { return };
+        let started = running && !self.workspaces[w].tabs[t].agent;
+        self.workspaces[w].tabs[t].agent = running;
+        if !started || self.workspaces[w].tabs.len() == 1 {
+            return;
+        }
+        let was_active = self.active_term() == Some(id);
+        let ws = &mut self.workspaces[w];
+        let tab = ws.tabs.remove(t);
+        if ws.active > t || ws.active == ws.tabs.len() {
+            ws.active -= 1;
+        }
+        let new = self.new_ws(tab, auto_name);
+        self.workspaces.insert(w + 1, new);
+        if was_active {
+            self.active = w + 1;
+        } else if self.active > w {
+            self.active += 1;
+        }
+    }
+
+    pub fn set_auto_name(&mut self, id: TermId, name: String) {
+        if let Some((w, t)) = self.find(id)
+            && self.workspaces[w].active == t
+        {
+            self.workspaces[w].auto_name = name;
+        }
+    }
+
+    /// 空文字を渡すと自動の名前に戻る。
+    pub fn rename_workspace(&mut self, id: WsId, name: &str) {
+        if let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == id) {
+            ws.name = clean(name);
+        }
+    }
+
+    pub fn rename_agent(&mut self, id: TermId, name: &str) {
+        if let Some(tab) = self.tab_mut(id) {
+            tab.agent_name = clean(name);
+        }
+    }
+
+    pub fn close(&mut self, id: TermId) {
+        let Some((w, t)) = self.find(id) else { return };
+        let ws = &mut self.workspaces[w];
+        ws.tabs.remove(t);
+        if ws.active > t || (ws.active == ws.tabs.len() && ws.active > 0) {
+            ws.active -= 1;
+        }
+        if ws.tabs.is_empty() {
+            self.workspaces.remove(w);
+            if self.active > w || (self.active == self.workspaces.len() && self.active > 0) {
+                self.active -= 1;
+            }
+        }
+    }
+
+    pub fn select(&mut self, index: usize) {
+        if index < self.workspaces.len() {
+            self.active = index;
+        }
+    }
+
+    pub fn cycle(&mut self, step: isize) {
+        let n = self.workspaces.len() as isize;
+        if n > 0 {
+            self.active = (self.active as isize + step).rem_euclid(n) as usize;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(m: &Model) -> Vec<Vec<TermId>> {
+        m.workspaces.iter().map(|w| w.tabs.iter().map(|t| t.id).collect()).collect()
+    }
+
+    #[test]
+    fn new_terminal_creates_workspace() {
+        let mut m = Model::default();
+        m.open_in_new_workspace(1, "a");
+        m.open_in_new_workspace(2, "b");
+        assert_eq!(ids(&m), [vec![1], vec![2]]);
+        assert_eq!(m.active_term(), Some(2));
+    }
+
+    #[test]
+    fn agent_alone_reuses_workspace() {
+        let mut m = Model::default();
+        m.open_in_new_workspace(1, "a");
+        m.set_agent(1, true, "a");
+        assert_eq!(ids(&m), [vec![1]]);
+        assert!(m.active_tab().unwrap().agent);
+    }
+
+    #[test]
+    fn agent_sharing_a_workspace_gets_its_own() {
+        let mut m = Model::default();
+        m.open_in_new_workspace(1, "a");
+        m.open_in_active(2);
+        m.open_in_active(3);
+        m.open_in_new_workspace(4, "b");
+        m.focus(2);
+        m.set_agent(2, true, "repo");
+        assert_eq!(ids(&m), [vec![1, 3], vec![2], vec![4]]);
+        assert_eq!(m.active_term(), Some(2));
+        assert_eq!(m.workspaces[1].label(), "repo");
+        // 起動中の再通知で増えない
+        m.set_agent(2, true, "repo");
+        assert_eq!(m.workspaces.len(), 3);
+    }
+
+    #[test]
+    fn background_agent_does_not_steal_focus() {
+        let mut m = Model::default();
+        m.open_in_new_workspace(1, "a");
+        m.open_in_active(2);
+        m.open_in_new_workspace(3, "b");
+        m.set_agent(1, true, "a");
+        assert_eq!(m.active_term(), Some(3));
+        m.focus(2);
+        assert_eq!(m.active_term(), Some(2));
+    }
+
+    #[test]
+    fn names_override_and_reset() {
+        let mut m = Model::default();
+        m.open_in_new_workspace(1, "repo");
+        let ws = m.workspaces[0].id;
+        m.rename_workspace(ws, " ログイン修正 ");
+        m.set_auto_name(1, "other".into());
+        assert_eq!(m.workspaces[0].label(), "ログイン修正");
+        m.rename_workspace(ws, "  ");
+        assert_eq!(m.workspaces[0].label(), "other");
+
+        m.set_agent(1, true, "");
+        m.rename_agent(1, "reviewer");
+        m.set_agent(1, false, "");
+        m.set_agent(1, true, "");
+        assert_eq!(m.active_tab().unwrap().agent_label(), "reviewer");
+    }
+
+    #[test]
+    fn close_keeps_a_valid_selection() {
+        let mut m = Model::default();
+        m.open_in_new_workspace(1, "a");
+        m.open_in_active(2);
+        m.open_in_new_workspace(3, "b");
+        m.close(3);
+        assert_eq!(m.active_term(), Some(2));
+        m.close(1);
+        assert_eq!(m.active_term(), Some(2));
+        m.close(2);
+        assert_eq!(m.active_term(), None);
+        assert!(m.workspaces.is_empty());
+    }
+}

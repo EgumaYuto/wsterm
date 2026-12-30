@@ -1,0 +1,181 @@
+//! 1 つのシェル (PTY + 端末エミュレータ)。
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io;
+use std::os::fd::AsRawFd;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock, mpsc};
+
+use alacritty_terminal::event::{Event, EventListener, WindowSize};
+use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::{Config, Term};
+use alacritty_terminal::tty;
+
+use crate::model::TermId;
+
+#[derive(Clone)]
+pub struct Proxy {
+    id: TermId,
+    events: mpsc::Sender<(TermId, Event)>,
+    pty: Arc<OnceLock<EventLoopSender>>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl EventListener for Proxy {
+    fn send_event(&self, event: Event) {
+        match event {
+            // 端末問い合わせへの応答は、描画を待たずに返す。
+            Event::PtyWrite(text) => {
+                if let Some(pty) = self.pty.get() {
+                    let _ = pty.send(Msg::Input(text.into_bytes().into()));
+                }
+                return;
+            }
+            Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange => {}
+            other => drop(self.events.send((self.id, other))),
+        }
+        (self.wake)();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Size {
+    pub cols: usize,
+    pub rows: usize,
+    pub cell_w: u16,
+    pub cell_h: u16,
+}
+
+impl Dimensions for Size {
+    fn total_lines(&self) -> usize {
+        self.rows
+    }
+    fn screen_lines(&self) -> usize {
+        self.rows
+    }
+    fn columns(&self) -> usize {
+        self.cols
+    }
+}
+
+impl From<Size> for WindowSize {
+    fn from(s: Size) -> Self {
+        WindowSize { num_lines: s.rows as u16, num_cols: s.cols as u16, cell_width: s.cell_w, cell_height: s.cell_h }
+    }
+}
+
+pub struct Session {
+    pub term: Arc<FairMutex<Term<Proxy>>>,
+    pub size: Size,
+    pty: EventLoopSender,
+    master: File,
+}
+
+impl Session {
+    pub fn spawn(
+        id: TermId,
+        cwd: Option<PathBuf>,
+        size: Size,
+        events: mpsc::Sender<(TermId, Event)>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> io::Result<Self> {
+        let proxy = Proxy { id, events, pty: Arc::default(), wake };
+        let options = tty::Options {
+            working_directory: cwd,
+            env: HashMap::from([
+                ("TERM".into(), "xterm-256color".into()),
+                ("COLORTERM".into(), "truecolor".into()),
+                ("TERM_PROGRAM".into(), "wsterm".into()),
+            ]),
+            ..Default::default()
+        };
+        let pty = tty::new(&options, size.into(), id)?;
+        let master = pty.file().try_clone()?;
+        let config = Config { scrolling_history: 10_000, ..Default::default() };
+        let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy.clone())));
+        let event_loop = EventLoop::new(term.clone(), proxy.clone(), pty, false, false)?;
+        let sender = event_loop.channel();
+        let _ = proxy.pty.set(sender.clone());
+        event_loop.spawn();
+        Ok(Self { term, size, pty: sender, master })
+    }
+
+    pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
+        let bytes = bytes.into();
+        if !bytes.is_empty() {
+            let _ = self.pty.send(Msg::Input(bytes));
+        }
+    }
+
+    pub fn resize(&mut self, size: Size) {
+        if self.size != size {
+            self.size = size;
+            let _ = self.pty.send(Msg::Resize(size.into()));
+            self.term.lock().resize(size);
+        }
+    }
+
+    /// 前面プロセスグループのリーダー。
+    pub fn foreground_pid(&self) -> Option<i32> {
+        // SAFETY: master は self が所有する有効な fd。
+        let pid = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        (pid > 0).then_some(pid)
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.pty.send(Msg::Shutdown);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process;
+    use std::time::{Duration, Instant};
+
+    fn wait(what: &str, mut ok: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !ok() {
+            assert!(Instant::now() < end, "timeout: {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// 本物のシェルを起動し、出力・cwd・claude の起動と終了を検出できることを確認する。
+    #[test]
+    fn shell_round_trip_and_agent_detection() {
+        let dir = std::env::temp_dir().join(format!("wsterm-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        // コピーしたシステムバイナリは macOS に強制終了されるため、リンクにする。
+        std::os::unix::fs::symlink("/bin/sleep", dir.join("claude")).unwrap();
+
+        let (tx, _rx) = mpsc::channel();
+        let size = Size { cols: 80, rows: 24, cell_w: 8, cell_h: 16 };
+        let s = Session::spawn(1, Some(dir.clone()), size, tx, Arc::new(|| {})).unwrap();
+
+        let claude = || s.foreground_pid().and_then(process::argv).is_some_and(|a| process::is_claude(&a));
+        let screen = || {
+            let t = s.term.lock();
+            t.renderable_content().display_iter.map(|c| c.c).collect::<String>()
+        };
+
+        s.write(&b"echo out-$((40+2))-\xe6\x97\xa5\r"[..]);
+        wait("echo output", || screen().contains("out-42-日"));
+        wait("cwd", || s.foreground_pid().and_then(process::cwd).as_deref() == Some(&*dir));
+        assert!(!claude());
+        s.write(&b"./claude 60\r"[..]);
+        wait("claude started", claude);
+        s.write(&b"\x03"[..]);
+        wait("claude stopped", || !claude());
+
+        drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
