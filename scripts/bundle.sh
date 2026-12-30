@@ -17,7 +17,8 @@ done
 
 rm -rf "$app"
 rm -f dist/wsterm-*.zip
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp assets/icon.icns "$app/Contents/Resources/icon.icns"
 lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/wsterm"
 
 # Programs run inside the terminal ask for permissions in the app's name,
@@ -30,6 +31,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>io.github.egumayuto.wsterm</string>
   <key>CFBundleName</key><string>wsterm</string>
   <key>CFBundleExecutable</key><string>wsterm</string>
+  <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>

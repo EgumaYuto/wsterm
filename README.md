@@ -1,3 +1,5 @@
+<img src="assets/icon.png" width="128" alt="">
+
 # wsterm
 
 A macOS terminal for working alongside Claude Code.

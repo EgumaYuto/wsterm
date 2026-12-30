@@ -22,9 +22,12 @@ fn main() -> eframe::Result {
             std::env::set_var("LANG", "ja_JP.UTF-8");
         }
     }
+    // Without this, eframe puts its own icon in the Dock, even over the one in the app bundle.
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("valid icon");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 700.0])
+            .with_icon(icon)
             .with_transparent(true)
             // macOS leaves the title bar of a transparent window unpainted, so `App` paints it.
             .with_fullsize_content_view(true)

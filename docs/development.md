@@ -26,6 +26,8 @@ wsterm supports macOS only: process detection and font paths depend on it.
 - `src/input.rs`: converts keys and pasted text to bytes
 - `src/app.rs`: sidebar, tabs, shortcuts, renaming and process polling (every 700 ms)
 
+The icon is `assets/icon.svg`. After editing it, run `scripts/icon.sh` and commit the generated files.
+
 ## How Claude Code is detected
 
 wsterm reads the arguments of the PTY's foreground process group (`tcgetpgrp`). It does not use hooks or change any Claude Code settings.
