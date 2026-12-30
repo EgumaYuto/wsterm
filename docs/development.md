@@ -56,7 +56,7 @@ The app has an ad-hoc signature only. It is not notarized, which would need an A
 Renovate runs every Monday from `.github/workflows/renovate.yml` and opens pull requests for releases at least 7 days old. Compatible crate updates merge automatically once CI passes. These wait for review:
 
 - major versions, and minor versions of 0.x crates
-- `eframe`, `alacritty_terminal` and `fontdb`, because CI cannot check rendering or input
+- `eframe`, `alacritty_terminal`, `fontdb` and `rfd`, because CI cannot check rendering or input
 - GitHub Actions, and the monthly update of indirect dependencies
 
 The workflow needs a GitHub App installed on this repository, and the secrets `RENOVATE_APP_CLIENT_ID` and `RENOVATE_APP_PRIVATE_KEY`.

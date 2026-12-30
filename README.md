@@ -57,6 +57,7 @@ The default colors are [Catppuccin Mocha](https://catppuccin.com/). You can also
 | Key | Action |
 |---|---|
 | ⌘T | New terminal (in a new workspace) |
+| ⌘O | Choose a directory and open it in a new workspace |
 | ⌘D | Add a tab to the current workspace |
 | ⌘W | Close (press twice while Claude Code is running) |
 | ⌘R / double-click | Rename the workspace |

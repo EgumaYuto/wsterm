@@ -27,7 +27,7 @@
     {
       "description": "CI cannot check rendering or input, so a person reviews these",
       "matchManagers": ["cargo"],
-      "matchPackageNames": ["alacritty_terminal", "eframe", "fontdb"],
+      "matchPackageNames": ["alacritty_terminal", "eframe", "fontdb", "rfd"],
       "automerge": false
     },
     {

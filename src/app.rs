@@ -293,6 +293,17 @@ impl App {
         }
     }
 
+    /// Lets the user choose a directory and opens it in a new workspace. Blocks until the dialog closes.
+    fn open_directory(&mut self, ctx: &egui::Context) {
+        let mut dialog = rfd::FileDialog::new().set_title("ディレクトリを開く").set_can_create_directories(true);
+        if let Some(dir) = self.active_cwd() {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(dir) = dialog.pick_folder() {
+            self.open(ctx, Some(dir), true);
+        }
+    }
+
     fn active_cwd(&self) -> Option<PathBuf> {
         let session = self.sessions.get(&self.model.active_term()?)?;
         process::cwd(session.foreground_pid()?)
@@ -402,6 +413,9 @@ impl App {
         if hit(cmd, Key::T) {
             self.open(ctx, self.active_cwd(), true);
         }
+        if hit(cmd, Key::O) {
+            self.open_directory(ctx);
+        }
         if hit(cmd, Key::D) {
             self.open(ctx, self.active_cwd(), false);
         }
@@ -460,6 +474,9 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("+").on_hover_text("新規ターミナル (⌘T)").clicked() {
                     self.open(ui.ctx(), self.active_cwd(), true);
+                }
+                if ui.small_button("📂").on_hover_text("ディレクトリを選んで開く (⌘O)").clicked() {
+                    self.open_directory(ui.ctx());
                 }
             });
         });
