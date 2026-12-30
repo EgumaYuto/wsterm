@@ -80,8 +80,9 @@ If Claude Code is running in the tab, ⌘W shows a warning first. Press ⌘W aga
 
 - **Select** by dragging. Double-click selects a word and triple-click a line.
 - **Copy** with ⌘C and **paste** with ⌘V. Pasted text is sent as a bracketed paste when the program asks for it, and escape characters are removed from it.
+- **Open a link** with ⌘click. Holding ⌘ underlines the link under the pointer. This works for `https://`, `http://` and `mailto:` links, including ones that wrap over several rows and ones a program attaches to other text.
 - **Scroll** with the trackpad or mouse wheel. 10,000 lines of scrollback are kept per tab. Typing scrolls back to the bottom.
-- When a program uses the mouse (such as Claude Code or vim), clicks and the wheel go to the program. Hold ⇧ to select text instead.
+- When a program uses the mouse (such as Claude Code or vim), clicks and the wheel go to the program. Hold ⇧ to select text instead. ⌘click still opens links.
 - **Font size**: ⌘+ and ⌘- change it for all terminals, and ⌘0 goes back to the size in the settings.
 - Japanese input methods work as usual. The text being composed is shown at the cursor.
 
@@ -188,9 +189,9 @@ To turn automatic updates off, uncheck the switch in the アップデート tab,
 |---|---|
 | macOS will not open the app | It is not notarized. Allow it in System Settings → Privacy & Security, or install it with Homebrew or the install script |
 | "wsterm.app を「アプリケーション」フォルダに移動してください" | Move `wsterm.app` out of the Downloads folder, for example to Applications, and open it again |
-| An error about the configuration file | Fix the line it names in `~/.config/wsterm/config.toml` and save |
+| An error about the configuration file | Fix the mistake it describes in `~/.config/wsterm/config.toml` and save |
 | "フォントが見つかりません" (font not found) | Check the font family name, or pick a font in the settings |
 | Workspaces were not restored | Another copy of wsterm may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken` |
 | A Claude Code tab does not show as an agent | wsterm looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized |
 
-Error messages appear above the terminal. Click one to dismiss it.
+Error messages appear above the terminal. Click one to dismiss it. Errors about the configuration file or the font stay until you fix the cause.
