@@ -15,6 +15,7 @@ use eframe::egui::{
 };
 
 use crate::input;
+use crate::link::{self, Link};
 use crate::session::{Session, Size};
 use crate::style::{self, Style};
 
@@ -107,6 +108,8 @@ pub struct TermView {
     /// Text being composed in the IME.
     preedit: String,
     scroll: f32,
+    /// Link under the pointer while Cmd is held.
+    link: Option<Link>,
     /// Whether the current mouse press is being reported to the program.
     reporting: bool,
 }
@@ -201,6 +204,7 @@ impl TermView {
     }
 
     fn mouse(&mut self, ui: &Ui, session: &Session, response: &egui::Response, area: Rect, cell: Vec2) {
+        self.link = None;
         let Some(pos) = response.interact_pointer_pos().or(response.hover_pos()) else { return };
         let size = session.size;
         let x = ((pos.x - area.left()) / cell.x).max(0.0);
@@ -232,6 +236,18 @@ impl TermView {
                     session.term.lock().scroll_display(Scroll::Delta(lines));
                 }
             }
+        }
+
+        if !self.reporting && response.contains_pointer() && ui.input(|i| i.modifiers.command) {
+            let term = session.term.lock();
+            self.link = link::at(&term, viewport_to_point(term.grid().display_offset(), viewport));
+        }
+        if let Some(link) = &self.link {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if ui.input(|i| i.pointer.primary_pressed()) {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(&link.url));
+            }
+            return;
         }
 
         let (pressed, released) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released()));
@@ -327,7 +343,8 @@ impl TermView {
             if bg != default_bg {
                 painter.rect_filled(rect, 0.0, bg);
             }
-            if flags.intersects(Flags::ALL_UNDERLINES) {
+            let linked = self.link.as_ref().is_some_and(|l| l.cells.contains(&item.point));
+            if linked || flags.intersects(Flags::ALL_UNDERLINES) {
                 painter.hline(rect.x_range(), rect.bottom() - 1.5, Stroke::new(1.0, fg));
             }
             if flags.contains(Flags::STRIKEOUT) {
@@ -388,5 +405,69 @@ impl TermView {
         painter.hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, style.foreground));
         painter.galley(rect.min + vec2(0.0, text_y), galley, style.foreground);
         rect
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Modifiers, PointerButton, pos2};
+    use std::sync::{Arc, mpsc};
+    use std::time::{Duration, Instant};
+
+    /// Clicks a URL printed by a real shell, without a window.
+    #[test]
+    fn cmd_click_opens_a_link() {
+        let style = style::parse("").unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let size = Size { cols: 80, rows: 24, cell_w: 8, cell_h: 16 };
+        let mut session = Session::spawn(1, None, size, tx, Arc::new(|| {})).unwrap();
+        let mut view = TermView::default();
+        let ctx = egui::Context::default();
+        let frame = |session: &mut Session, view: &mut TermView, events: Vec<Event>| {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 600.0)));
+            let raw = egui::RawInput { screen_rect, events, ..Default::default() };
+            let mut output = ctx.run_ui(raw, |ui| view.show(ui, session, &style, 13.0, true));
+            output.textures_delta.clear();
+            let urls = output.platform_output.commands.into_iter().filter_map(|c| match c {
+                egui::OutputCommand::OpenUrl(open) => Some(open.url),
+                _ => None,
+            });
+            (urls.collect::<Vec<_>>(), TermView::cell_size(&ctx, 13.0, style.font.line_height))
+        };
+        let (_, cell) = frame(&mut session, &mut view, vec![]);
+
+        // Also turn on mouse reporting, as Claude Code does. The URL is only complete in the output.
+        session.write("printf '\\033[?1000h\\033[?1006h'; echo https://example.com/$((40+2))\r".as_bytes());
+        let end = Instant::now() + Duration::from_secs(20);
+        let point = loop {
+            assert!(Instant::now() < end, "timeout: the URL did not appear");
+            std::thread::sleep(Duration::from_millis(50));
+            let term = session.term.lock();
+            let cells: Vec<_> = term.grid().display_iter().map(|c| (c.c, c.point)).collect();
+            let text: Vec<char> = "https://example.com/42".chars().collect();
+            let found = cells.windows(text.len()).find(|w| w.iter().map(|c| c.0).eq(text.iter().copied()));
+            if let Some(cells) = found {
+                break cells[3].1;
+            }
+        };
+
+        let padding = style.layout.padding;
+        let pos =
+            pos2(padding + (point.column.0 as f32 + 0.5) * cell.x, padding + (point.line.0 as f32 + 0.5) * cell.y);
+        let cmd = Modifiers { mac_cmd: true, command: true, ..Default::default() };
+        let click =
+            |pressed, modifiers| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers };
+        let mut step = |events| frame(&mut session, &mut view, events).0;
+
+        step(vec![Event::PointerMoved(pos)]);
+        assert!(step(vec![click(true, Modifiers::NONE)]).is_empty());
+        assert!(step(vec![click(false, Modifiers::NONE)]).is_empty());
+        assert!(step(vec![Event::ModifiersChanged(cmd)]).is_empty());
+        assert_eq!(step(vec![click(true, cmd)]), ["https://example.com/42"]);
+        assert!(step(vec![click(false, cmd)]).is_empty());
+        assert_eq!(view.link.as_ref().map(|l| l.cells.len()), Some(22));
+        frame(&mut session, &mut view, vec![Event::ModifiersChanged(Modifiers::NONE)]);
+        assert_eq!(view.link, None);
     }
 }

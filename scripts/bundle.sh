@@ -19,6 +19,13 @@ rm -rf "$app"
 rm -f dist/wsterm-*.zip
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp assets/icon.icns "$app/Contents/Resources/icon.icns"
+
+licenses="$app/Contents/Resources/licenses"
+mkdir "$licenses"
+cp LICENSE "$licenses/wsterm.txt"
+cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$licenses/rust-standard-library.html"
+scripts/licenses.py "$licenses/libraries.txt" "${targets[@]}"
+
 lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/wsterm"
 
 # Programs run inside the terminal ask for permissions in the app's name,

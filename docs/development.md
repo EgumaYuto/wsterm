@@ -23,8 +23,12 @@ wsterm supports macOS only: process detection and font paths depend on it.
 - `src/themes.rs`: color themes offered in the settings
 - `src/style.rs`: reads and edits the configuration file; `src/config.toml` is the template written on first use
 - `src/view.rs`: grid rendering, keyboard, IME and mouse handling
+- `src/link.rs`: finds URLs and OSC 8 links in the terminal
 - `src/input.rs`: converts keys and pasted text to bytes
 - `src/app.rs`: sidebar, tabs, shortcuts, renaming and process polling (every 700 ms)
+
+`scripts/licenses.py` collects the licenses of all libraries into the app. If it fails after a dependency
+change, see [licenses/README.md](../licenses/README.md).
 
 The icon is `assets/icon.svg`. After editing it, run `scripts/icon.sh` and commit the generated files.
 

@@ -115,6 +115,7 @@ The default colors are [Catppuccin Mocha](https://catppuccin.com/). You can also
 | Key | Action |
 |---|---|
 | ⌘T | New terminal (in a new workspace) |
+| ⌘click | Open a link |
 | ⌘O | Choose a directory and open it in a new workspace |
 | ⌘D | Add a tab to the current workspace |
 | ⌘W | Close (press twice while Claude Code is running) |
@@ -131,4 +132,5 @@ See [docs/development.md](docs/development.md).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The licenses of the libraries that wsterm uses are in
+`wsterm.app/Contents/Resources/licenses`.

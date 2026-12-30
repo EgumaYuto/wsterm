@@ -1,5 +1,6 @@
 mod app;
 mod input;
+mod link;
 mod model;
 mod process;
 mod session;
