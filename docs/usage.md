@@ -1,0 +1,197 @@
+# Using wsterm
+
+wsterm is a macOS terminal for working alongside Claude Code. It groups your shells into workspaces, notices when Claude Code starts in one of them, and brings everything back the next time you open it.
+
+The [README](../README.md) is a short reference. This guide walks through the same features in more detail.
+
+## Install
+
+See [Install](../README.md#install) in the README for Homebrew, the install script, the release zip and building from source, and for how to uninstall.
+
+wsterm updates itself only when it runs from `wsterm.app` in a folder it can write to, such as `/Applications`. If macOS runs the app from a temporary read-only copy, which can happen when you open a browser download straight from the Downloads folder, wsterm asks you to move it. A copy started with `cargo run` never updates itself.
+
+## Workspaces, tabs and agents
+
+The window has a sidebar on the left and a terminal on the right.
+
+- A **workspace** is a group of terminals, usually for one repository or task. The sidebar lists them under "Workspaces", and the title bar shows the name of the current one.
+- A **tab** is one shell. A workspace starts with one tab. When it has two or more, a row of tabs appears above the terminal.
+- An **agent** is a tab where Claude Code is running. It appears in the sidebar under its workspace as `● Claude`, with the terminal title below it. It disappears from the sidebar when Claude Code exits.
+
+### First launch
+
+With nothing to restore, wsterm opens one workspace in `~/.wsterm/ws`, creating that directory if needed. You can use it as a scratch area, or `cd` to a project.
+
+### Opening terminals
+
+| To | Do |
+|---|---|
+| Open a terminal in a new workspace | ⌘T, or the `+` button in the sidebar |
+| Choose a directory and open it in a new workspace | ⌘O, or the 📂 button in the sidebar |
+| Add a tab to the current workspace | ⌘D |
+
+⌘T and ⌘D start in the working directory of the current terminal. The ⌘O dialog also starts there, and can create a new directory.
+
+### Working with Claude Code
+
+Run `claude` in any tab as usual. wsterm checks every terminal's foreground process about every 0.7 seconds:
+
+- If the tab is alone in its workspace, the workspace stays as it is and the agent appears under it.
+- If the workspace has other tabs, the tab moves to a new workspace of its own, placed right after the old one. That way each agent gets its own entry in the sidebar.
+- An agent that starts in the background does not take the focus.
+
+Click an agent in the sidebar to jump to it. wsterm recognizes the native `claude` binary and the npm version run through `node` or `bun`. It reads only the process arguments: it adds no hooks and changes no Claude Code settings.
+
+Some keys behave differently to suit Claude Code:
+
+- ⇧Enter (or ⌥Enter) inserts a newline instead of sending the prompt.
+- Pasting an image sends Ctrl+V, so Claude Code reads the image from the clipboard.
+
+### Names
+
+Workspaces are named automatically after the current tab's directory:
+
+- Inside a Git repository: the repository name, followed by the branch in parentheses unless it is `main` or `master`, such as `wsterm (fix-ime)`. Worktrees and submodules work too.
+- In your home directory: `~`.
+- Elsewhere: the directory name.
+
+The name follows you as you `cd`. To set your own name, press ⌘R or double-click the workspace in the sidebar, type it and press Enter. Esc cancels. A name you set stays until you clear it; renaming to an empty name brings the automatic name back.
+
+Agents are called `Claude` by default. To tell several apart, press ⇧⌘R while the agent's tab is active, or double-click the agent in the sidebar. The name is kept when Claude Code exits and starts again in the same tab.
+
+Tabs are labelled with the agent name, or with the last part of the terminal title (usually the directory), or `shell`.
+
+### Switching
+
+| To | Do |
+|---|---|
+| Go to workspace 1 to 9 | ⌘1 to ⌘9 |
+| Go to the next or previous workspace | ⇧⌘] / ⇧⌘[ |
+| Go to a workspace or an agent | Click it in the sidebar |
+| Go to a tab | Click it in the row of tabs |
+
+### Closing
+
+⌘W closes the current tab. A tab also closes when its shell exits, for example with `exit`. A workspace disappears with its last tab, and wsterm quits when no workspace is left.
+
+If Claude Code is running in the tab, ⌘W shows a warning first. Press ⌘W again within 3 seconds to close it.
+
+## The terminal
+
+- **Select** by dragging. Double-click selects a word and triple-click a line.
+- **Copy** with ⌘C and **paste** with ⌘V. Pasted text is sent as a bracketed paste when the program asks for it, and escape characters are removed from it.
+- **Open a link** with ⌘click. Holding ⌘ underlines the link under the pointer. This works for `https://`, `http://` and `mailto:` links, including ones that wrap over several rows and ones a program attaches to other text.
+- **Scroll** with the trackpad or mouse wheel. 10,000 lines of scrollback are kept per tab. Typing scrolls back to the bottom.
+- When a program uses the mouse (such as Claude Code or vim), clicks and the wheel go to the program. Hold ⇧ to select text instead. ⌘click still opens links.
+- **Font size**: ⌘+ and ⌘- change it for all terminals, and ⌘0 goes back to the size in the settings.
+- Japanese input methods work as usual. The text being composed is shown at the cursor.
+
+Some macOS-style editing keys are translated for the shell:
+
+| Key | Sends | Usual effect |
+|---|---|---|
+| ⌘← / ⌘→ | Ctrl+A / Ctrl+E | Start / end of the line |
+| ⌥← / ⌥→ | Esc b / Esc f | Previous / next word |
+| ⌘⌫ | Ctrl+U | Delete to the start of the line |
+| ⌥⌫ | Esc Backspace | Delete the previous word |
+
+### Environment
+
+Each shell starts with these variables, which you can use in your shell configuration:
+
+| Variable | Value |
+|---|---|
+| `TERM` | `xterm-256color` |
+| `COLORTERM` | `truecolor` |
+| `TERM_PROGRAM` | `wsterm` |
+
+If `LANG` is not set, as when wsterm is opened from the Finder, it is set to `ja_JP.UTF-8` so that Japanese text displays correctly. `CLAUDECODE` is removed, so Claude Code started inside wsterm does not think it is nested when wsterm itself was started from Claude Code.
+
+## Restoring your workspaces
+
+When you quit and open wsterm again, it restores:
+
+- the workspaces, their order and which one was active
+- the tabs in each workspace and which one was active
+- workspace names and agent names you set
+- each tab's working directory (if a directory no longer exists, its closest existing parent)
+- the font size set with ⌘+ / ⌘-
+
+The shells themselves start fresh. Screen contents and scrollback are not kept, and Claude Code is not started again. Run `claude --continue` in the tab to resume the last conversation.
+
+State is saved about every 0.7 seconds while wsterm runs, and when it quits, to `~/Library/Application Support/wsterm/state.json`. If that file cannot be read, wsterm shows an error, starts with a new workspace and keeps the broken file as `state.json.broken`.
+
+You can run several copies of wsterm at once, but only the first one restores and saves workspaces, and only that one updates itself. The others start with a single workspace and forget their windows when they quit.
+
+## Settings
+
+Press ⌘, to open the settings next to the terminal. Changes show immediately, so the terminal works as a preview. Press ⌘,, ⌘W or Esc, or click 閉じる (Close), to close them.
+
+The settings have three tabs:
+
+- **外観 (Appearance)**: font, font size, line height, padding, sidebar width and background opacity. The font list shows the monospaced fonts installed on your Mac.
+- **配色 (Colors)**: pick one of the themes, or open 色を個別に変える (Change colors one by one) to set each color, including the 16 ANSI colors. The themes are Catppuccin Mocha (the default), Tokyo Night, Dracula, Nord, Gruvbox Dark, One Dark, Solarized Dark, Solarized Light and Catppuccin Latte.
+- **アップデート (Update)**: the current version and the switch for automatic updates.
+
+At the bottom, すべて既定値に戻す (Reset all to defaults) restores the defaults, and ファイルを開く (Open file) opens the configuration file in your default text editor.
+
+### The configuration file
+
+Settings are saved to `~/.config/wsterm/config.toml`. The file is created from a template, with every setting commented out at its default, when you first change a setting or open the file.
+
+You can edit it by hand. wsterm checks it about every 0.7 seconds and applies changes when you save. When the settings window saves, it changes only the values that differ and keeps your comments. It writes the file in place, so the file can be a symlink into a dotfiles repository.
+
+| Key | Default | Allowed values |
+|---|---|---|
+| `[update]` `auto` | `true` | `true` or `false`. Takes effect the next time wsterm starts |
+| `[font]` `family` | `"Menlo"` | Any installed font family. Use a monospaced one |
+| `[font]` `size` | `13.0` | 8 to 32 |
+| `[font]` `line_height` | `1.0` | 0.8 to 2.0. Values above 1.0 leave gaps in vertical box-drawing lines |
+| `[layout]` `padding` | `6.0` | 0 to 100 points around the terminal |
+| `[layout]` `sidebar_width` | `220.0` | 100 to 600 points |
+| `[colors]` `foreground` | `"#cdd6f4"` | `"#rrggbb"` |
+| `[colors]` `background` | `"#1e1e2e"` | `"#rrggbb"` |
+| `[colors]` `background_opacity` | `0.9` | 0.2 to 1.0 (opaque). Applies to the background and the sidebar; text stays opaque |
+| `[colors]` `cursor` | `"#f5e0dc"` | `"#rrggbb"` |
+| `[colors]` `selection` | `"#585b70"` | `"#rrggbb"` |
+| `[colors]` `sidebar` | `"#181825"` | `"#rrggbb"`. A light sidebar switches the rest of the interface to light |
+| `[colors]` `accent` | `"#fab387"` | `"#rrggbb"`. Used for agents and notices |
+| `[colors]` `muted` | `"#7f849c"` | `"#rrggbb"`. Secondary text in the sidebar and the title bar |
+| `[colors]` `ansi` | Catppuccin Mocha | A list of exactly 16 `"#rrggbb"` colors: black, red, green, yellow, blue, magenta, cyan, white, then the bright versions |
+
+For example:
+
+```toml
+[font]
+family = "JetBrainsMono Nerd Font Mono"
+size = 14
+line_height = 1.2
+
+[colors]
+background_opacity = 0.85
+```
+
+If the file has a mistake, such as an unknown key, a value out of range or a color not written as `"#rrggbb"`, wsterm shows the error above the terminal and keeps the current style. Until you fix the file, the settings window cannot change anything, so that it cannot overwrite your file.
+
+If the font is not installed, wsterm shows an error and uses Menlo. Japanese characters that the font lacks are drawn with Hiragino Sans.
+
+## Updates
+
+When started from `wsterm.app`, wsterm checks [GitHub releases](https://github.com/EgumaYuto/wsterm/releases) when it starts and then every hour. When a newer version is out, it downloads it next to the app in the background and checks its SHA-256 checksum, code signature, bundle ID and version. A failed check is shown as an error, and nothing is replaced.
+
+Once the download is ready, a notice shows above the terminal, and the new version is installed when you quit. To update right away, click the button in the notice. Your workspaces are restored after the restart, but programs running in the terminals stop. If Claude Code is running, the button says so.
+
+To turn automatic updates off, uncheck the switch in the アップデート tab, or set `auto = false` under `[update]`, then restart wsterm.
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| macOS will not open the app | It is not notarized. Allow it in System Settings → Privacy & Security, or install it with Homebrew or the install script |
+| "wsterm.app を「アプリケーション」フォルダに移動してください" | Move `wsterm.app` out of the Downloads folder, for example to Applications, and open it again |
+| An error about the configuration file | Fix the mistake it describes in `~/.config/wsterm/config.toml` and save |
+| "フォントが見つかりません" (font not found) | Check the font family name, or pick a font in the settings |
+| Workspaces were not restored | Another copy of wsterm may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken` |
+| A Claude Code tab does not show as an agent | wsterm looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized |
+
+Error messages appear above the terminal. Click one to dismiss it. Errors about the configuration file or the font stay until you fix the cause.
