@@ -18,6 +18,7 @@ wsterm supports macOS only: process detection and font paths depend on it.
 - `src/process.rs`: detects Claude Code and the working directory from the foreground process
 - `src/session.rs`: PTY and terminal emulation (`alacritty_terminal`); one `Session` per shell
 - `src/state.rs`: saves and restores workspaces
+- `src/style.rs`: reads the configuration file; `src/config.toml` is the template written on first use
 - `src/view.rs`: grid rendering, keyboard, IME and mouse handling
 - `src/input.rs`: converts keys and pasted text to bytes
 - `src/app.rs`: sidebar, tabs, shortcuts, renaming and process polling (every 700 ms)

@@ -16,75 +16,81 @@ use eframe::egui::{
 
 use crate::input;
 use crate::session::{Session, Size};
+use crate::style::{self, Style};
 
-pub const FG: Color32 = Color32::from_rgb(0xd8, 0xda, 0xe0);
-pub const BG: Color32 = Color32::from_rgb(0x16, 0x18, 0x1d);
-const SELECTION: Color32 = Color32::from_rgb(0x36, 0x46, 0x66);
-const PADDING: f32 = 6.0;
-
-const ANSI: [u32; 16] = [
-    0x2a2e37, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xc8ccd4, //
-    0x6b7280, 0xf28b93, 0xb5dc97, 0xf2d399, 0x8ac6f8, 0xd99bea, 0x7fd0da, 0xffffff,
-];
-
-pub fn install_fonts(ctx: &egui::Context) {
+/// フォントを読み込む。指定のフォントがなければ Menlo を使い、エラーを返す。
+pub fn install_fonts(ctx: &egui::Context, family: &str) -> Result<(), String> {
     let mut fonts = egui::FontDefinitions::default();
     let bold = FontFamily::Name("bold".into());
     let mut mono = fonts.families[&FontFamily::Monospace].clone();
     let mut bold_list = mono.clone();
-    let mut load = |name: &str, path: &str, index: u32| {
-        let mut data = egui::FontData::from_owned(std::fs::read(path).ok()?);
+    let mut add = |name: &str, bytes: Option<Vec<u8>>, index: u32| {
+        let mut data = egui::FontData::from_owned(bytes?);
         data.index = index;
         fonts.font_data.insert(name.to_owned(), Arc::new(data));
         Some(name.to_owned())
     };
+    let mut load = |name: &str, path: &str, index: u32| add(name, std::fs::read(path).ok(), index);
     let menlo = load("menlo", "/System/Library/Fonts/Menlo.ttc", 0);
     let menlo_bold = load("menlo-bold", "/System/Library/Fonts/Menlo.ttc", 1);
     let kanji = load("hiragino", "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", 0);
     let kanji_bold = load("hiragino-bold", "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc", 0);
     let symbols = load("symbols", "/System/Library/Fonts/Apple Symbols.ttf", 0);
 
-    mono.splice(0..0, [menlo, kanji.clone(), symbols.clone()].into_iter().flatten());
-    bold_list.splice(0..0, [menlo_bold, kanji_bold, symbols.clone()].into_iter().flatten());
+    let (mut custom, mut custom_bold) = (None, None);
+    if family != "Menlo" {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        let mut find = |name: &str, weight| {
+            let families = &[fontdb::Family::Name(family)];
+            let id = db.query(&fontdb::Query { families, weight, ..Default::default() })?;
+            let (bytes, index) = db.with_face_data(id, |data, index| (data.to_vec(), index))?;
+            add(name, Some(bytes), index)
+        };
+        custom = find("custom", fontdb::Weight::NORMAL);
+        custom_bold = find("custom-bold", fontdb::Weight::BOLD);
+    }
+    let found = family == "Menlo" || custom.is_some();
+
+    mono.splice(0..0, [custom, menlo, kanji.clone(), symbols.clone()].into_iter().flatten());
+    bold_list.splice(0..0, [custom_bold, menlo_bold, kanji_bold, symbols.clone()].into_iter().flatten());
     fonts.families.insert(FontFamily::Monospace, mono);
     fonts.families.insert(bold, bold_list);
     let ui_fonts = fonts.families.get_mut(&FontFamily::Proportional).unwrap();
     ui_fonts.extend([kanji, symbols].into_iter().flatten());
     ctx.set_fonts(fonts);
+    if found { Ok(()) } else { Err(format!("フォントが見つかりません: {family}")) }
 }
 
-fn hex(v: u32) -> Color32 {
-    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
-}
-
-fn palette(i: usize) -> Color32 {
+fn palette(i: usize, style: &style::Colors) -> Color32 {
     match i {
-        0..16 => hex(ANSI[i]),
+        0..16 => style.ansi[i],
         16..232 => {
             let c = |n: usize| if n == 0 { 0 } else { (55 + 40 * n) as u8 };
             let i = i - 16;
             Color32::from_rgb(c(i / 36), c(i / 6 % 6), c(i % 6))
         }
         232..=255 => Color32::from_gray((8 + 10 * (i - 232)) as u8),
-        257 | 268 => BG,
+        257 | 268 => style.background,
+        258 => style.cursor,
         // Dim 色 (259..267) は元の 8 色を暗くする。
-        259..=266 => hex(ANSI[i - 259]).lerp_to_gamma(Color32::BLACK, 0.3),
-        _ => FG,
+        259..=266 => style.ansi[i - 259].lerp_to_gamma(Color32::BLACK, 0.3),
+        _ => style.foreground,
     }
 }
 
-pub fn indexed(i: usize, colors: &Colors) -> Color32 {
+pub fn indexed(i: usize, colors: &Colors, style: &style::Colors) -> Color32 {
     match colors[i] {
         Some(Rgb { r, g, b }) => Color32::from_rgb(r, g, b),
-        None => palette(i),
+        None => palette(i, style),
     }
 }
 
-fn resolve(color: Color, colors: &Colors) -> Color32 {
+fn resolve(color: Color, colors: &Colors, style: &style::Colors) -> Color32 {
     match color {
         Color::Spec(Rgb { r, g, b }) => Color32::from_rgb(r, g, b),
-        Color::Indexed(i) => indexed(i as usize, colors),
-        Color::Named(n) => indexed(n as usize, colors),
+        Color::Indexed(i) => indexed(i as usize, colors, style),
+        Color::Named(n) => indexed(n as usize, colors, style),
     }
 }
 
@@ -98,20 +104,21 @@ pub struct TermView {
 }
 
 impl TermView {
-    pub fn cell_size(ctx: &egui::Context, font_size: f32) -> Vec2 {
+    /// 1 文字分の大きさ。`line_height` は行の高さの倍率。
+    fn cell_size(ctx: &egui::Context, font_size: f32, line_height: f32) -> Vec2 {
         ctx.fonts_mut(|f| {
             let font = FontId::monospace(font_size);
-            let run = f.layout_no_wrap("M".repeat(100), font.clone(), FG);
-            vec2(run.size().x / 100.0, f.row_height(&font).ceil())
+            let run = f.layout_no_wrap("M".repeat(100), font.clone(), Color32::WHITE);
+            vec2(run.size().x / 100.0, (f.row_height(&font) * line_height).ceil())
         })
     }
 
     /// `focused` が false の間 (名前の編集中など) はキー入力を受け取らない。
-    pub fn show(&mut self, ui: &mut Ui, session: &mut Session, font_size: f32, focused: bool) {
+    pub fn show(&mut self, ui: &mut Ui, session: &mut Session, style: &Style, font_size: f32, focused: bool) {
         let ctx = ui.ctx().clone();
-        let cell = Self::cell_size(&ctx, font_size);
+        let cell = Self::cell_size(&ctx, font_size, style.font.line_height);
         let (outer, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-        let area = outer.shrink(PADDING);
+        let area = outer.shrink(style.layout.padding);
         session.resize(Size {
             cols: ((area.width() / cell.x) as usize).max(2),
             rows: ((area.height() / cell.y) as usize).max(1),
@@ -130,7 +137,7 @@ impl TermView {
             self.preedit.clear();
         }
         self.mouse(ui, session, &response, area, cell);
-        let cursor = self.paint(ui, session, outer, area, cell, font_size, focused);
+        let cursor = self.paint(ui, session, &style.colors, outer, area, cell, font_size, focused);
 
         if focused {
             ui.output_mut(|o| {
@@ -256,6 +263,7 @@ impl TermView {
         &self,
         ui: &Ui,
         session: &Session,
+        style: &style::Colors,
         outer: Rect,
         area: Rect,
         cell: Vec2,
@@ -265,11 +273,14 @@ impl TermView {
         let painter = ui.painter_at(outer);
         let regular = FontId::monospace(font_size);
         let bold = FontId::new(font_size, FontFamily::Name("bold".into()));
+        // 行の高さを変えても、文字は行の中央に置く。
+        let text_y = (cell.y - ui.ctx().fonts_mut(|f| f.row_height(&regular))) / 2.0;
 
         let term = session.term.lock();
         let content = term.renderable_content();
         let (colors, offset) = (content.colors, content.display_offset);
-        let default_bg = indexed(NamedColor::Background as usize, colors);
+        let default_bg = indexed(NamedColor::Background as usize, colors, style);
+        let cursor_color = indexed(NamedColor::Cursor as usize, colors, style);
         painter.rect_filled(outer, 0.0, default_bg);
 
         let rect_at = |line: usize, col: usize, width: usize| {
@@ -287,8 +298,8 @@ impl TermView {
                 continue;
             }
             let rect = rect_at(at.line, at.column.0, if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 });
-            let mut fg = resolve(item.fg, colors);
-            let mut bg = resolve(item.bg, colors);
+            let mut fg = resolve(item.fg, colors, style);
+            let mut bg = resolve(item.bg, colors, style);
             if flags.contains(Flags::DIM) {
                 fg = fg.lerp_to_gamma(bg, 0.4);
             }
@@ -296,10 +307,10 @@ impl TermView {
                 std::mem::swap(&mut fg, &mut bg);
             }
             if content.selection.is_some_and(|s| s.contains(item.point)) {
-                bg = SELECTION;
+                bg = style.selection;
             }
             if block && cursor_at == Some(at) {
-                (fg, bg) = (default_bg, FG);
+                (fg, bg) = (default_bg, cursor_color);
             }
             if bg != default_bg {
                 painter.rect_filled(rect, 0.0, bg);
@@ -341,27 +352,29 @@ impl TermView {
             } else {
                 (rect.center_top(), Align2::CENTER_TOP)
             };
-            painter.text(pos, align, text, font.clone(), color);
+            painter.text(pos + vec2(0.0, text_y), align, text, font.clone(), color);
         }
 
         let Some(at) = cursor_at else { return Rect::from_min_size(area.left_bottom(), Vec2::ZERO) };
         let cursor = rect_at(at.line, at.column.0, 1);
         match cursor_shape {
             CursorShape::Hidden => {}
-            CursorShape::Beam => drop(painter.rect_filled(cursor.with_max_x(cursor.left() + 2.0), 0.0, FG)),
-            CursorShape::Underline => drop(painter.rect_filled(cursor.with_min_y(cursor.bottom() - 2.0), 0.0, FG)),
+            CursorShape::Beam => drop(painter.rect_filled(cursor.with_max_x(cursor.left() + 2.0), 0.0, cursor_color)),
+            CursorShape::Underline => {
+                let _ = painter.rect_filled(cursor.with_min_y(cursor.bottom() - 2.0), 0.0, cursor_color);
+            }
             _ if block => {}
-            _ => drop(painter.rect_stroke(cursor, 0.0, Stroke::new(1.0, FG), StrokeKind::Inside)),
+            _ => drop(painter.rect_stroke(cursor, 0.0, Stroke::new(1.0, cursor_color), StrokeKind::Inside)),
         }
         if self.preedit.is_empty() {
             return cursor;
         }
-        let galley = painter.layout_no_wrap(self.preedit.clone(), regular, FG);
+        let galley = painter.layout_no_wrap(self.preedit.clone(), regular, style.foreground);
         let x = cursor.left().min(area.right() - galley.size().x).max(area.left());
         let rect = Rect::from_min_size(Pos2::new(x, cursor.top()), vec2(galley.size().x, cell.y));
-        painter.rect_filled(rect, 0.0, SELECTION);
-        painter.hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, FG));
-        painter.galley(rect.min, galley, FG);
+        painter.rect_filled(rect, 0.0, style.selection);
+        painter.hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, style.foreground));
+        painter.galley(rect.min + vec2(0.0, text_y), galley, style.foreground);
         rect
     }
 }

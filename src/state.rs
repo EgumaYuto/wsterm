@@ -13,7 +13,8 @@ use crate::model::Model;
 pub struct State {
     pub workspaces: Vec<SavedWorkspace>,
     pub active: usize,
-    pub font_size: Option<f32>,
+    /// 設定した文字サイズからの差 (⌘+ / ⌘-)。
+    pub zoom: f32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -32,13 +33,13 @@ pub struct SavedTab {
 }
 
 impl State {
-    pub fn capture(model: &Model, font_size: f32) -> Self {
+    pub fn capture(model: &Model, zoom: f32) -> Self {
         let workspaces = model.workspaces.iter().map(|ws| SavedWorkspace {
             name: ws.name.clone(),
             tabs: ws.tabs.iter().map(|t| SavedTab { cwd: t.cwd.clone(), agent_name: t.agent_name.clone() }).collect(),
             active: ws.active,
         });
-        Self { workspaces: workspaces.collect(), active: model.active, font_size: Some(font_size) }
+        Self { workspaces: workspaces.collect(), active: model.active, zoom }
     }
 }
 
@@ -116,7 +117,7 @@ mod tests {
         m.rename_agent(2, "レビュー担当");
         m.tab_mut(2).unwrap().cwd = Some("/tmp".into());
         m.select(0);
-        let state = State::capture(&m, 15.0);
+        let state = State::capture(&m, 2.0);
         assert_eq!(state.workspaces[0].tabs[1].cwd.as_deref(), Some(Path::new("/tmp")));
 
         let dir = temp("round-trip");

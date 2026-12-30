@@ -14,11 +14,10 @@ use crate::model::{Model, TermId, WsId};
 use crate::process;
 use crate::session::{Session, Size};
 use crate::state::{State, Store};
+use crate::style::{self, Style};
 use crate::view::{self, TermView};
 
 const POLL: Duration = Duration::from_millis(700);
-const ACCENT: Color32 = Color32::from_rgb(0xd9, 0x8a, 0x5f);
-const MUTED: Color32 = Color32::from_rgb(0x8b, 0x92, 0xa0);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
@@ -44,15 +43,18 @@ pub struct App {
     /// Agent 実行中に閉じようとした端末と時刻 (2 回目で閉じる)。
     close_armed: Option<(TermId, Instant)>,
     error: Option<String>,
-    font_size: f32,
+    style: Style,
+    /// 最後に読んだ設定ファイルの内容。
+    config: Option<String>,
+    config_error: Option<String>,
+    /// 設定した文字サイズからの差 (⌘+ / ⌘-)。
+    zoom: f32,
     /// 他の wsterm が状態を使用中なら None (復元も保存もしない)。
     store: Option<Store>,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        view::install_fonts(&cc.egui_ctx);
-        cc.egui_ctx.set_theme(egui::Theme::Dark);
         // Cmd +/- は画面全体ではなく端末の文字サイズに使う。
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let (tx, rx) = mpsc::channel();
@@ -67,9 +69,14 @@ impl App {
             rename: None,
             close_armed: None,
             error: None,
-            font_size: 13.0,
+            style: Style::default(),
+            config: None,
+            config_error: None,
+            zoom: 0.0,
             store: None,
         };
+        app.apply_style(&cc.egui_ctx, Style::default(), true);
+        app.reload_config(&cc.egui_ctx);
         app.restore(&cc.egui_ctx);
         if !app.model.workspaces.is_empty() {
             return app;
@@ -78,6 +85,57 @@ impl App {
         let start = std::env::current_dir().ok().filter(|d| d.parent().is_some()).or(home);
         app.open(&cc.egui_ctx, start, true);
         app
+    }
+
+    /// 設定ファイルが変わっていれば反映する。誤りがあれば今の見た目を保つ。
+    fn reload_config(&mut self, ctx: &egui::Context) {
+        let text = match style::read() {
+            Ok(text) => text,
+            Err(e) => {
+                self.config_error = Some(format!("設定ファイルを読めません: {e}"));
+                self.config = None;
+                return;
+            }
+        };
+        if self.config.as_ref() == Some(&text) {
+            return;
+        }
+        match style::parse(&text) {
+            Ok(style) => {
+                let font_changed = style.font.family != self.style.font.family || self.config_error.is_some();
+                self.apply_style(ctx, style, font_changed);
+            }
+            Err(e) => self.config_error = Some(format!("設定ファイルに誤りがあります: {e}")),
+        }
+        self.config = Some(text);
+    }
+
+    fn apply_style(&mut self, ctx: &egui::Context, style: Style, load_fonts: bool) {
+        self.config_error = if load_fonts { view::install_fonts(ctx, &style.font.family).err() } else { None };
+        let c = &style.colors;
+        let light = c.sidebar.intensity() > 0.5;
+        let (theme, mut visuals) = if light {
+            (egui::Theme::Light, egui::Visuals::light())
+        } else {
+            (egui::Theme::Dark, egui::Visuals::dark())
+        };
+        visuals.panel_fill = c.sidebar;
+        visuals.override_text_color = Some(c.foreground);
+        visuals.selection.bg_fill = c.selection;
+        visuals.selection.stroke.color = c.foreground;
+        ctx.set_theme(theme);
+        ctx.set_visuals_of(theme, visuals);
+        self.style = style;
+        ctx.request_repaint();
+    }
+
+    fn font_size(&self) -> f32 {
+        (self.style.font.size + self.zoom).clamp(*style::FONT_SIZE.start(), *style::FONT_SIZE.end())
+    }
+
+    fn zoom_by(&mut self, step: f32) {
+        self.zoom = self.font_size() + step - self.style.font.size;
+        self.zoom = self.font_size() - self.style.font.size;
     }
 
     /// 前回の Workspace を開き直す。シェルは新しく起動し、Claude Code は起動しない。
@@ -91,9 +149,7 @@ impl App {
             self.error = Some(format!("前回の Workspace を復元できませんでした: {e}"));
             State::default()
         });
-        if let Some(size) = state.font_size {
-            self.font_size = size.clamp(8.0, 32.0);
-        }
+        self.zoom = state.zoom;
         let mut active = None;
         for (i, saved) in state.workspaces.into_iter().enumerate() {
             let mut opened = Vec::new();
@@ -125,7 +181,7 @@ impl App {
             return;
         }
         if let Some(store) = &mut self.store
-            && let Err(e) = store.save(State::capture(&self.model, self.font_size))
+            && let Err(e) = store.save(State::capture(&self.model, self.zoom))
         {
             self.error = Some(format!("Workspace を保存できませんでした: {e}"));
         }
@@ -207,7 +263,7 @@ impl App {
                 TermEvent::ClipboardStore(_, text) => ctx.copy_text(text),
                 TermEvent::ColorRequest(index, format) => {
                     if let Some(s) = self.sessions.get(&id) {
-                        let c = view::indexed(index, s.term.lock().colors());
+                        let c = view::indexed(index, s.term.lock().colors(), &self.style.colors);
                         s.write(format(Rgb { r: c.r(), g: c.g(), b: c.b() }).into_bytes());
                     }
                 }
@@ -273,10 +329,18 @@ impl App {
             self.request_close(id);
         }
         if hit(cmd, Key::Plus) || hit(cmd, Key::Equals) {
-            self.font_size = (self.font_size + 1.0).min(32.0);
+            self.zoom_by(1.0);
         }
         if hit(cmd, Key::Minus) {
-            self.font_size = (self.font_size - 1.0).max(8.0);
+            self.zoom_by(-1.0);
+        }
+        if hit(cmd, Key::Num0) {
+            self.zoom = 0.0;
+        }
+        if hit(cmd, Key::Comma)
+            && let Err(e) = style::open_in_editor()
+        {
+            self.error = Some(format!("設定ファイルを開けませんでした: {e}"));
         }
         let digits =
             [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
@@ -312,7 +376,7 @@ impl App {
     fn sidebar(&mut self, ui: &mut Ui) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Workspaces").color(MUTED).small());
+            ui.label(RichText::new("Workspaces").color(self.style.colors.muted).small());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("+").on_hover_text("新規ターミナル (⌘T)").clicked() {
                     self.open(ui.ctx(), self.active_cwd(), true);
@@ -340,9 +404,9 @@ impl App {
                     if self.rename_field(ui, target) {
                         continue;
                     }
-                    let name = RichText::new(format!("● {}", tab.agent_label())).color(ACCENT);
-                    let r =
-                        row(ui, false, 12.0, name, Some(&tab.title)).on_hover_text("ダブルクリックで名前を変更 (⇧⌘R)");
+                    let name = RichText::new(format!("● {}", tab.agent_label())).color(self.style.colors.accent);
+                    let r = row(ui, false, 12.0, name, Some((&tab.title, self.style.colors.muted)))
+                        .on_hover_text("ダブルクリックで名前を変更 (⇧⌘R)");
                     if r.clicked() {
                         self.model.focus(tab.id);
                     }
@@ -358,13 +422,19 @@ impl App {
     fn notices(&mut self, ui: &mut Ui) {
         if let Some((id, at)) = self.close_armed {
             if at.elapsed() < Duration::from_secs(3) && self.sessions.contains_key(&id) {
-                ui.colored_label(ACCENT, "Claude Code が実行中です。閉じるにはもう一度 ⌘W を押してください。");
+                ui.colored_label(
+                    self.style.colors.accent,
+                    "Claude Code が実行中です。閉じるにはもう一度 ⌘W を押してください。",
+                );
             } else {
                 self.close_armed = None;
             }
         }
+        if let Some(error) = &self.config_error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
         if let Some(error) = &self.error {
-            let dismissed = ui.colored_label(Color32::LIGHT_RED, error).interact(Sense::click()).clicked();
+            let dismissed = ui.colored_label(ui.visuals().error_fg_color, error).interact(Sense::click()).clicked();
             if dismissed {
                 self.error = None;
             }
@@ -392,21 +462,21 @@ impl App {
 }
 
 /// サイドバーの 1 行。長い文字列は省略する。
-fn row(ui: &mut Ui, active: bool, indent: f32, name: RichText, detail: Option<&str>) -> egui::Response {
-    let detail = detail.filter(|d| !d.is_empty());
+fn row(ui: &mut Ui, active: bool, indent: f32, name: RichText, detail: Option<(&str, Color32)>) -> egui::Response {
+    let detail = detail.filter(|(d, _)| !d.is_empty());
     let height = if detail.is_some() { 36.0 } else { 22.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     if active || response.hovered() {
         let alpha = if active { 28 } else { 12 };
-        ui.painter().rect_filled(rect, 4.0, Color32::from_white_alpha(alpha));
+        ui.painter().rect_filled(rect, 4.0, ui.visuals().text_color().gamma_multiply_u8(alpha));
     }
     let mut inner = rect.shrink2(vec2(6.0, 2.0));
     inner.min.x += indent;
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.add(egui::Label::new(name).truncate().selectable(false));
-        if let Some(detail) = detail {
-            ui.add(egui::Label::new(RichText::new(detail).small().color(MUTED)).truncate().selectable(false));
+        if let Some((detail, muted)) = detail {
+            ui.add(egui::Label::new(RichText::new(detail).small().color(muted)).truncate().selectable(false));
         }
     });
     response
@@ -417,6 +487,7 @@ impl eframe::App for App {
         self.drain_events(ctx);
         if self.last_poll.elapsed() >= POLL {
             self.last_poll = Instant::now();
+            self.reload_config(ctx);
             self.poll_processes();
             self.save();
         }
@@ -438,13 +509,18 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         // サイドバーより先に決める。名前を確定した Enter を、同じフレームで端末に渡さないため。
         let focused = self.rename.is_none();
-        egui::Panel::left("sidebar").default_size(220.0).show(ui, |ui| self.sidebar(ui));
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(view::BG)).show(ui, |ui| {
+        // 幅の設定を変えたら、手で動かした幅を忘れて設定に従う。
+        let width = self.style.layout.sidebar_width;
+        egui::Panel::left(egui::Id::unique(("sidebar", width.to_bits())))
+            .default_size(width)
+            .show(ui, |ui| self.sidebar(ui));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(self.style.colors.background)).show(ui, |ui| {
             self.notices(ui);
             self.tabs(ui);
             let Some(id) = self.model.active_term() else { return };
+            let font_size = self.font_size();
             if let (Some(session), Some(view)) = (self.sessions.get_mut(&id), self.views.get_mut(&id)) {
-                view.show(ui, session, self.font_size, focused);
+                view.show(ui, session, &self.style, font_size, focused);
             }
         });
     }

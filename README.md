@@ -21,6 +21,27 @@ Shells start fresh: screen contents are not kept, and Claude Code is not relaunc
 - State is stored in `~/Library/Application Support/wsterm/state.json`.
 - If several instances are running, only the first one restores and saves state.
 
+## Configuration
+
+Press ⌘, to open `~/.config/wsterm/config.toml`. The file is created on first use and lists every setting with its default. Changes apply when you save.
+
+```toml
+[font]
+family = "JetBrainsMono Nerd Font Mono"
+size = 14
+line_height = 1.2
+
+[layout]
+padding = 10
+sidebar_width = 240
+
+[colors]
+background = "#1e1e2e"
+accent = "#fab387"
+```
+
+You can also set the foreground, cursor, selection, sidebar, muted text and 16 ANSI colors. If the file has a mistake, wsterm shows the error and keeps the current style.
+
 ## Shortcuts
 
 | Key | Action |
@@ -31,7 +52,8 @@ Shells start fresh: screen contents are not kept, and Claude Code is not relaunc
 | ⌘R / double-click | Rename the workspace |
 | ⇧⌘R / double-click | Rename the agent |
 | ⌘1–9, ⇧⌘[ / ⇧⌘] | Switch workspaces |
-| ⌘+ / ⌘- | Font size |
+| ⌘+ / ⌘- / ⌘0 | Increase / decrease / reset the font size |
+| ⌘, | Open the configuration file |
 | ⇧Enter | Insert a newline in Claude Code |
 
 ## Development
