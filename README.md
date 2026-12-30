@@ -9,6 +9,7 @@ mise exec -- cargo run --release
 
 ## Automatic workspaces
 
+- With nothing to restore, wsterm starts with a workspace in `~/.wsterm/ws`, creating the directory if needed.
 - Opening a new terminal (⌘T) creates a workspace.
 - Starting `claude` in a workspace with several tabs moves that tab into its own workspace.
 - Workspaces are named after the Git repository and branch. A name you set yourself takes precedence.

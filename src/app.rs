@@ -104,9 +104,7 @@ impl App {
         if !app.model.workspaces.is_empty() {
             return app;
         }
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let start = std::env::current_dir().ok().filter(|d| d.parent().is_some()).or(home);
-        app.open(&cc.egui_ctx, start, true);
+        app.open(&cc.egui_ctx, first_dir(), true);
         app
     }
 
@@ -579,6 +577,13 @@ impl App {
             self.model.focus(id);
         }
     }
+}
+
+/// Where the first workspace opens when there is nothing to restore: `~/.wsterm/ws`, created if missing.
+fn first_dir() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let dir = home.join(".wsterm/ws");
+    Some(if std::fs::create_dir_all(&dir).is_ok() { dir } else { home })
 }
 
 /// One sidebar row. Long text is truncated.
