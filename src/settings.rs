@@ -16,7 +16,7 @@ const WIDTH: f32 = 340.0;
 enum Tab {
     Appearance,
     Colors,
-    General,
+    Update,
 }
 
 pub struct Settings {
@@ -80,7 +80,7 @@ impl Settings {
                 ui.add_enabled_ui(editable, |ui| match self.tab {
                     Tab::Appearance => self.appearance(ui, style),
                     Tab::Colors => colors(ui, &mut style.colors),
-                    Tab::General => general(ui, style),
+                    Tab::Update => update(ui, style),
                 });
             });
         });
@@ -89,7 +89,7 @@ impl Settings {
     }
 
     fn tabs(&mut self, ui: &mut Ui) {
-        let tabs = [(Tab::Appearance, "外観"), (Tab::Colors, "配色"), (Tab::General, "一般")];
+        let tabs = [(Tab::Appearance, "外観"), (Tab::Colors, "配色"), (Tab::Update, "アップデート")];
         ui.columns(tabs.len(), |columns| {
             for (ui, (tab, label)) in columns.iter_mut().zip(tabs) {
                 let button = egui::Button::selectable(self.tab == tab, label).min_size(vec2(0.0, 28.0));
@@ -157,20 +157,14 @@ fn colors(ui: &mut Ui, colors: &mut Colors) {
     });
 }
 
-fn general(ui: &mut Ui, style: &mut Style) {
-    let note = |ui: &mut Ui, text: &str| {
-        ui.add(egui::Label::new(RichText::new(text).color(style.colors.muted)).wrap());
-    };
-    section(ui, "Claude Code");
-    ui.checkbox(&mut style.claude.resume, "起動時に前回の会話を開き直す");
-    note(ui, "wsterm を終了したときに動いていた会話を、同じタブで再開します。");
-
+fn update(ui: &mut Ui, style: &mut Style) {
     section(ui, "アップデート");
     row(ui, "現在のバージョン", |ui| {
         ui.label(env!("CARGO_PKG_VERSION"));
     });
     ui.checkbox(&mut style.update.auto, "自動でアップデートする");
-    note(ui, "新しい版を裏でダウンロードし、終了したときに入れ替えます。オン・オフの変更は次の起動から反映されます。");
+    let note = "新しい版を裏でダウンロードし、終了したときに入れ替えます。オン・オフの変更は次の起動から反映されます。";
+    ui.add(egui::Label::new(RichText::new(note).color(style.colors.muted)).wrap());
 }
 
 /// A small preview of the theme. Returns true when clicked.

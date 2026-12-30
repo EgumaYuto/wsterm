@@ -20,7 +20,6 @@ pub const OPACITY: RangeInclusive<f32> = 0.2..=1.0;
 #[serde(default, deny_unknown_fields)]
 pub struct Style {
     pub update: Update,
-    pub claude: Claude,
     pub font: Font,
     pub layout: Layout,
     pub colors: Colors,
@@ -30,12 +29,6 @@ pub struct Style {
 #[serde(default, deny_unknown_fields)]
 pub struct Update {
     pub auto: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Claude {
-    pub resume: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -79,12 +72,6 @@ pub struct Colors {
 impl Default for Update {
     fn default() -> Self {
         Self { auto: true }
-    }
-}
-
-impl Default for Claude {
-    fn default() -> Self {
-        Self { resume: true }
     }
 }
 
@@ -211,7 +198,6 @@ fn edit(text: &str, style: &Style) -> Result<String, String> {
         let c = &s.colors;
         [
             ("update", "auto", Value::from(s.update.auto)),
-            ("claude", "resume", Value::from(s.claude.resume)),
             ("font", "family", Value::from(s.font.family.as_str())),
             ("font", "size", num(s.font.size)),
             ("font", "line_height", num(s.font.line_height)),
@@ -264,7 +250,7 @@ mod tests {
         let all: Vec<_> = TEMPLATE.lines().map(|l| if is_setting(l) { &l[1..] } else { l }).collect();
         assert_eq!(parse(&all.join("\n")).unwrap(), Style::default());
         let count = |t: &toml::Table| t.values().map(|v| v.as_table().unwrap().len()).sum::<usize>();
-        assert_eq!(count(&all.join("\n").parse().unwrap()), 16);
+        assert_eq!(count(&all.join("\n").parse().unwrap()), 15);
     }
 
     #[test]
@@ -275,7 +261,6 @@ mod tests {
         style.colors.background_opacity = 0.85;
         style.colors.ansi[1] = Color32::RED;
         style.update.auto = false;
-        style.claude.resume = false;
         let text = edit(TEMPLATE, &style).unwrap();
         assert!(text.contains("background_opacity = 0.85\n"), "{text}");
         assert!(TEMPLATE.lines().all(|l| text.lines().any(|t| t == l)), "{text}");

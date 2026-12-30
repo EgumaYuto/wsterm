@@ -213,7 +213,7 @@ impl App {
         self.zoom = self.font_size() - self.style.font.size;
     }
 
-    /// Reopens the previous workspaces. Shells start fresh, and Claude Code resumes its sessions.
+    /// Reopens the previous workspaces. Shells start fresh, and Claude Code is not launched.
     fn restore(&mut self, ctx: &egui::Context) {
         let state = match Store::default_dir().map(|dir| Store::open(&dir)) {
             Some(Ok(Some(store))) => self.store.insert(store).load(),
@@ -229,16 +229,11 @@ impl App {
         for (i, saved) in state.workspaces.into_iter().enumerate() {
             let mut opened = Vec::new();
             for tab in saved.tabs {
-                let exists = tab.cwd.as_ref().is_some_and(|d| d.is_dir());
                 // If the directory is gone, use its closest remaining parent.
                 let cwd = tab.cwd.and_then(|d| d.ancestors().find(|p| p.is_dir()).map(PathBuf::from));
                 if let Some(id) = self.open(ctx, cwd, opened.is_empty()) {
                     self.model.rename_agent(id, tab.agent_name.as_deref().unwrap_or_default());
                     opened.push(id);
-                    // Claude Code finds a session only from the directory it belongs to.
-                    if self.style.claude.resume && exists {
-                        self.resume(id, tab.session);
-                    }
                 }
             }
             let Some(&id) = opened.get(saved.active).or(opened.last()) else { continue };
@@ -253,16 +248,6 @@ impl App {
             }
         }
         self.model.select(active.unwrap_or(0));
-    }
-
-    /// Types the command into the shell, so that aliases work and the shell remains after Claude Code exits.
-    fn resume(&mut self, id: TermId, session: Option<String>) {
-        let Some(command) = session.as_deref().and_then(process::resume_command) else { return };
-        if let (Some(tab), Some(s)) = (self.model.tab_mut(id), self.sessions.get(&id)) {
-            s.write(format!("{command}\r").into_bytes());
-            tab.session = session;
-            tab.resuming = Some(Instant::now());
-        }
     }
 
     fn save(&mut self) {
@@ -387,11 +372,7 @@ impl App {
             let Some(argv) = process::argv(pid) else { continue };
             let cwd = process::cwd(pid);
             let name = cwd.as_deref().map(process::auto_name);
-            let agent = process::is_claude(&argv);
-            self.model.set_agent(id, agent, name.as_deref().unwrap_or("workspace"));
-            if let Some(tab) = self.model.tab_mut(id) {
-                tab.set_session(if agent { process::claude_session(pid) } else { None });
-            }
+            self.model.set_agent(id, process::is_claude(&argv), name.as_deref().unwrap_or("workspace"));
             if let Some(name) = name {
                 self.model.set_auto_name(id, name);
             }

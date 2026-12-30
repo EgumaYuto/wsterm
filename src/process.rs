@@ -50,45 +50,6 @@ pub fn is_claude(cmd: &[String]) -> bool {
         && (is(2) || cmd.get(2).is_some_and(|a| a.contains("/claude-code/")))
 }
 
-fn claude_dir() -> Option<PathBuf> {
-    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
-    dir.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".claude")))
-}
-
-/// Session that the Claude Code process `pid` has open now.
-pub fn claude_session(pid: i32) -> Option<String> {
-    session_in(&claude_dir()?, pid)
-}
-
-/// Claude Code describes each running process in sessions/<pid>.json.
-fn session_in(claude_dir: &Path, pid: i32) -> Option<String> {
-    let text = fs::read(claude_dir.join(format!("sessions/{pid}.json"))).ok()?;
-    let info: serde_json::Value = serde_json::from_slice(&text).ok()?;
-    let id = info.get("sessionId")?.as_str()?;
-    is_session_id(id).then(|| id.to_owned())
-}
-
-/// The ID goes into a shell command, so accept nothing but a UUID.
-fn is_session_id(id: &str) -> bool {
-    id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-}
-
-/// Shell command that reopens a session.
-pub fn resume_command(id: &str) -> Option<String> {
-    resume_command_in(&claude_dir()?, id)
-}
-
-fn resume_command_in(claude_dir: &Path, id: &str) -> Option<String> {
-    if !is_session_id(id) {
-        return None;
-    }
-    // A session without messages has no transcript, and resuming it would fail.
-    let file = format!("{id}.jsonl");
-    let mut projects = fs::read_dir(claude_dir.join("projects")).into_iter().flatten().flatten();
-    let has_messages = projects.any(|dir| dir.path().join(&file).is_file());
-    Some(if has_messages { format!("claude --resume {id}") } else { "claude".into() })
-}
-
 pub fn cwd(pid: i32) -> Option<PathBuf> {
     // SAFETY: the output buffer has the size of its type and is read only on success.
     unsafe {
@@ -146,25 +107,6 @@ mod tests {
         assert!(is_claude(&cmd("/usr/bin/node node /usr/local/bin/claude")));
         assert!(!is_claude(&cmd("/usr/bin/vim vim claude")));
         assert!(!is_claude(&cmd("/bin/zsh -zsh")));
-    }
-
-    #[test]
-    fn finds_and_resumes_sessions() {
-        let dir = std::env::temp_dir().join(format!("wsterm-claude-{}", std::process::id()));
-        fs::create_dir_all(dir.join("sessions")).unwrap();
-        fs::create_dir_all(dir.join("projects/-tmp")).unwrap();
-        let id = "ed5aef47-9f7a-41b7-b774-429fb6d361e3";
-        fs::write(dir.join("sessions/7.json"), format!(r#"{{"pid":7,"sessionId":"{id}"}}"#)).unwrap();
-        fs::write(dir.join("sessions/8.json"), r#"{"sessionId":"x; rm -r important-directory-000000"}"#).unwrap();
-        assert_eq!(session_in(&dir, 7).as_deref(), Some(id));
-        assert_eq!(session_in(&dir, 8), None);
-        assert_eq!(session_in(&dir, 9), None);
-
-        assert_eq!(resume_command_in(&dir, id).as_deref(), Some("claude"));
-        fs::write(dir.join(format!("projects/-tmp/{id}.jsonl")), "{}").unwrap();
-        assert_eq!(resume_command_in(&dir, id).unwrap(), format!("claude --resume {id}"));
-        assert_eq!(resume_command_in(&dir, "$(date)"), None);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
