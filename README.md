@@ -29,7 +29,9 @@ To turn this off, set `auto = false` under `[update]` in the configuration file 
 
 ## Configuration
 
-Press ⌘, to open `~/.config/wsterm/config.toml`. The file is created on first use and lists every setting with its default. Changes apply when you save.
+Press ⌘, to open the settings window. Changes show immediately and are saved to `~/.config/wsterm/config.toml`.
+
+You can also edit that file by hand, with the button in the settings window or any editor. It lists every setting with its default, and changes apply when you save. The settings window keeps your comments.
 
 ```toml
 [font]
@@ -60,7 +62,7 @@ The default colors are [Catppuccin Mocha](https://catppuccin.com/). You can also
 | ⇧⌘R / double-click | Rename the agent |
 | ⌘1–9, ⇧⌘[ / ⇧⌘] | Switch workspaces |
 | ⌘+ / ⌘- / ⌘0 | Increase / decrease / reset the font size |
-| ⌘, | Open the configuration file |
+| ⌘, | Open or close the settings |
 | ⇧Enter | Insert a newline in Claude Code |
 
 ## Development

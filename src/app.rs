@@ -13,6 +13,7 @@ use eframe::egui::{self, Color32, Key, KeyboardShortcut, Modifiers, RichText, Se
 use crate::model::{Model, TermId, WsId};
 use crate::process;
 use crate::session::{Session, Size};
+use crate::settings::Settings;
 use crate::state::{State, Store};
 use crate::style::{self, Style};
 use crate::update::{self, Update};
@@ -50,6 +51,11 @@ pub struct App {
     /// Contents of the configuration file when last read.
     config: Option<String>,
     config_error: Option<String>,
+    /// False while the configuration file cannot be read or has a mistake.
+    config_valid: bool,
+    settings: Option<Settings>,
+    /// Changed in the settings window but not saved yet.
+    unsaved_style: bool,
     /// Offset from the configured font size (⌘+ / ⌘-).
     zoom: f32,
     /// None if another wsterm is using the state; then nothing is restored or saved.
@@ -78,6 +84,9 @@ impl App {
             style: Style::default(),
             config: None,
             config_error: None,
+            config_valid: true,
+            settings: None,
+            unsaved_style: false,
             zoom: 0.0,
             store: None,
             update_rx: None,
@@ -103,18 +112,24 @@ impl App {
 
     /// Applies the configuration file if it changed. Keeps the current style if it has a mistake.
     fn reload_config(&mut self, ctx: &egui::Context) {
+        if self.unsaved_style {
+            return;
+        }
         let text = match style::read() {
             Ok(text) => text,
             Err(e) => {
                 self.config_error = Some(format!("設定ファイルを読めません: {e}"));
                 self.config = None;
+                self.config_valid = false;
                 return;
             }
         };
         if self.config.as_ref() == Some(&text) {
             return;
         }
-        match style::parse(&text) {
+        let parsed = style::parse(&text);
+        self.config_valid = parsed.is_ok();
+        match parsed {
             Ok(style) => {
                 let font_changed = style.font.family != self.style.font.family || self.config_error.is_some();
                 self.apply_style(ctx, style, font_changed);
@@ -133,6 +148,7 @@ impl App {
         } else {
             (egui::Theme::Dark, egui::Visuals::dark())
         };
+        visuals.window_fill = c.sidebar;
         visuals.panel_fill = c.sidebar.gamma_multiply(c.background_opacity);
         visuals.override_text_color = Some(c.foreground);
         visuals.selection.bg_fill = c.selection;
@@ -141,6 +157,37 @@ impl App {
         ctx.set_visuals_of(theme, visuals);
         self.style = style;
         ctx.request_repaint();
+    }
+
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        let Some(settings) = &self.settings else { return };
+        let mut style = self.style.clone();
+        let response = settings.show(ctx, &mut style, self.config_valid);
+        if response.changed {
+            let font_changed = style.font.family != self.style.font.family;
+            self.apply_style(ctx, style, font_changed);
+            self.unsaved_style = true;
+        }
+        if response.close {
+            self.settings = None;
+        }
+        // Save once a slider or color is released, not on every step of the drag.
+        if self.unsaved_style && !ctx.input(|i| i.pointer.any_down()) {
+            self.save_style();
+        }
+        if response.open_file
+            && let Err(e) = style::open_in_editor()
+        {
+            self.error = Some(format!("設定ファイルを開けませんでした: {e}"));
+        }
+    }
+
+    fn save_style(&mut self) {
+        self.unsaved_style = false;
+        match style::write(&self.style) {
+            Ok(text) => self.config = Some(text),
+            Err(e) => self.error = Some(format!("設定を保存できませんでした: {e}")),
+        }
     }
 
     fn font_size(&self) -> f32 {
@@ -315,6 +362,13 @@ impl App {
         let shift = cmd | Modifiers::SHIFT;
         let hit = |m, k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
 
+        if self.settings.is_some() {
+            // Other shortcuts would act on the terminal behind the window.
+            if hit(cmd, Key::Comma) || hit(cmd, Key::W) || hit(Modifiers::NONE, Key::Escape) {
+                self.settings = None;
+            }
+            return;
+        }
         // consume_shortcut ignores extra Shift, so check the shortcuts with Shift first.
         if hit(shift, Key::R) {
             if let Some(tab) = self.model.active_tab().filter(|t| t.agent) {
@@ -351,10 +405,8 @@ impl App {
         if hit(cmd, Key::Num0) {
             self.zoom = 0.0;
         }
-        if hit(cmd, Key::Comma)
-            && let Err(e) = style::open_in_editor()
-        {
-            self.error = Some(format!("設定ファイルを開けませんでした: {e}"));
+        if hit(cmd, Key::Comma) {
+            self.settings = Some(Settings::new());
         }
         let digits =
             [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
@@ -563,6 +615,9 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        if self.unsaved_style {
+            self.save_style();
+        }
         self.poll_processes();
         self.save();
         if let Some(update) = self.update.take() {
@@ -580,7 +635,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         // Decide this before the sidebar, so the Enter that confirms a name
         // does not reach the terminal in the same frame.
-        let focused = self.rename.is_none();
+        let focused = self.rename.is_none() && self.settings.is_none();
+        self.settings_window(&ui.ctx().clone());
         self.title_bar(ui);
         // When the configured width changes, forget the width set by dragging.
         let width = self.style.layout.sidebar_width;

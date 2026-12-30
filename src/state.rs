@@ -47,7 +47,7 @@ impl State {
 pub struct Store {
     dir: PathBuf,
     saved: Option<State>,
-    _lock: File,
+    lock: File,
 }
 
 impl Store {
@@ -60,7 +60,7 @@ impl Store {
         fs::create_dir_all(dir)?;
         let lock = File::create(dir.join("lock"))?;
         match lock.try_lock() {
-            Ok(()) => Ok(Some(Self { dir: dir.to_owned(), saved: None, _lock: lock })),
+            Ok(()) => Ok(Some(Self { dir: dir.to_owned(), saved: None, lock })),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(e)) => Err(e),
         }
@@ -94,6 +94,13 @@ impl Store {
         fs::rename(tmp, self.path())?;
         self.saved = Some(state);
         Ok(())
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        // Closing the file is not enough: a child being spawned right now may still hold a copy of it.
+        let _ = self.lock.unlock();
     }
 }
 

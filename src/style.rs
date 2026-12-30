@@ -11,6 +11,10 @@ use serde::{Deserialize, Deserializer, de::Error};
 /// Template written on first use.
 const TEMPLATE: &str = include_str!("config.toml");
 pub const FONT_SIZE: RangeInclusive<f32> = 8.0..=32.0;
+pub const LINE_HEIGHT: RangeInclusive<f32> = 0.8..=2.0;
+pub const PADDING: RangeInclusive<f32> = 0.0..=100.0;
+pub const SIDEBAR_WIDTH: RangeInclusive<f32> = 100.0..=600.0;
+pub const OPACITY: RangeInclusive<f32> = 0.2..=1.0;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -130,10 +134,10 @@ pub fn parse(text: &str) -> Result<Style, String> {
     let style: Style = toml::from_str(text).map_err(|e| e.to_string())?;
     let limits = [
         ("font.size", style.font.size, FONT_SIZE),
-        ("font.line_height", style.font.line_height, 0.8..=2.0),
-        ("layout.padding", style.layout.padding, 0.0..=100.0),
-        ("colors.background_opacity", style.colors.background_opacity, 0.2..=1.0),
-        ("layout.sidebar_width", style.layout.sidebar_width, 100.0..=600.0),
+        ("font.line_height", style.font.line_height, LINE_HEIGHT),
+        ("layout.padding", style.layout.padding, PADDING),
+        ("colors.background_opacity", style.colors.background_opacity, OPACITY),
+        ("layout.sidebar_width", style.layout.sidebar_width, SIDEBAR_WIDTH),
     ];
     for (name, value, range) in limits {
         // This also rejects NaN.
@@ -157,8 +161,7 @@ pub fn read() -> io::Result<String> {
     }
 }
 
-/// Opens the configuration file in the default text editor, creating it from the template if needed.
-pub fn open_in_editor() -> io::Result<()> {
+fn create_if_missing() -> io::Result<PathBuf> {
     let path = path().ok_or_else(|| io::Error::other("HOME が設定されていません"))?;
     fs::create_dir_all(path.parent().unwrap())?;
     match fs::File::create_new(&path) {
@@ -166,8 +169,73 @@ pub fn open_in_editor() -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e),
     }
+    Ok(path)
+}
+
+/// Opens the configuration file in the default text editor, creating it from the template if needed.
+pub fn open_in_editor() -> io::Result<()> {
+    let path = create_if_missing()?;
     let status = std::process::Command::new("/usr/bin/open").arg("-t").arg(&path).status()?;
     if status.success() { Ok(()) } else { Err(io::Error::other(format!("{} を開けません", path.display()))) }
+}
+
+/// Saves `style` to the configuration file and returns the new contents.
+pub fn write(style: &Style) -> io::Result<String> {
+    let path = create_if_missing()?;
+    let text = edit(&fs::read_to_string(&path)?, style).map_err(io::Error::other)?;
+    // Write in place instead of renaming, because the file may be a symlink into a dotfiles repository.
+    fs::write(&path, &text)?;
+    Ok(text)
+}
+
+/// Changes only the values that differ from `text`, keeping comments and layout.
+fn edit(text: &str, style: &Style) -> Result<String, String> {
+    use toml_edit::{Array, DocumentMut, Item, Table, Value};
+    // Going through the shortest decimal keeps 0.9 from becoming 0.8999999761581421.
+    let num = |v: f32| Value::from(v.to_string().parse::<f64>().unwrap_or_default());
+    let hex = |c: Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
+    let values = |s: &Style| {
+        let c = &s.colors;
+        [
+            ("update", "auto", Value::from(s.update.auto)),
+            ("font", "family", Value::from(s.font.family.as_str())),
+            ("font", "size", num(s.font.size)),
+            ("font", "line_height", num(s.font.line_height)),
+            ("layout", "padding", num(s.layout.padding)),
+            ("layout", "sidebar_width", num(s.layout.sidebar_width)),
+            ("colors", "foreground", hex(c.foreground).into()),
+            ("colors", "background", hex(c.background).into()),
+            ("colors", "cursor", hex(c.cursor).into()),
+            ("colors", "selection", hex(c.selection).into()),
+            ("colors", "background_opacity", num(c.background_opacity)),
+            ("colors", "sidebar", hex(c.sidebar).into()),
+            ("colors", "accent", hex(c.accent).into()),
+            ("colors", "muted", hex(c.muted).into()),
+            ("colors", "ansi", Value::from(c.ansi.iter().map(|&c| hex(c)).collect::<Array>())),
+        ]
+    };
+    let current = parse(text)?;
+    let mut doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+    for ((section, key, new), (_, _, old)) in values(style).into_iter().zip(values(&current)) {
+        if new.to_string() == old.to_string() {
+            continue;
+        }
+        let table = doc.entry(section).or_insert_with(|| Item::Table(Table::new()));
+        let table = table.as_table_like_mut().ok_or_else(|| format!("{section} is not a table"))?;
+        match table.get_mut(key).and_then(Item::as_value_mut) {
+            Some(value) => {
+                let decor = value.decor().clone();
+                *value = new;
+                *value.decor_mut() = decor;
+            }
+            None => drop(table.insert(key, Item::Value(new))),
+        }
+    }
+    let text = doc.to_string();
+    if parse(&text)? != *style {
+        return Err("the edited file does not match the settings".into());
+    }
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -183,6 +251,27 @@ mod tests {
         assert_eq!(parse(&all.join("\n")).unwrap(), Style::default());
         let count = |t: &toml::Table| t.values().map(|v| v.as_table().unwrap().len()).sum::<usize>();
         assert_eq!(count(&all.join("\n").parse().unwrap()), 15);
+    }
+
+    #[test]
+    fn edits_keep_comments() {
+        let mut style = Style::default();
+        assert_eq!(edit(TEMPLATE, &style).unwrap(), TEMPLATE);
+        style.font.size = 14.5;
+        style.colors.background_opacity = 0.85;
+        style.colors.ansi[1] = Color32::RED;
+        style.update.auto = false;
+        let text = edit(TEMPLATE, &style).unwrap();
+        assert!(text.contains("background_opacity = 0.85\n"), "{text}");
+        assert!(TEMPLATE.lines().all(|l| text.lines().any(|t| t == l)), "{text}");
+
+        // Values already in the file change in place, and go back to the default the same way.
+        let text = "# mine\n[font]\n# big\nsize = 20 # px\n";
+        assert_eq!(edit(text, &Style::default()).unwrap(), "# mine\n[font]\n# big\nsize = 13.0 # px\n");
+        // Works with an empty file and with inline tables; refuses files with mistakes.
+        assert_eq!(parse(&edit("", &style).unwrap()).unwrap(), style);
+        assert_eq!(parse(&edit("font = { size = 9 }", &style).unwrap()).unwrap(), style);
+        assert!(edit("[font]\nsiez = 1", &style).is_err());
     }
 
     #[test]
