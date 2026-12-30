@@ -51,9 +51,9 @@ To resume sessions, it reads the session ID from `~/.claude/sessions/<pid>.json`
 mise exec -- scripts/bundle.sh
 ```
 
-This writes `dist/wsterm.app` and a zip for the current architecture. CI does the same for every push to `main`, as a universal binary for Apple silicon and Intel; download it from the `wsterm-macos` artifact of the run.
+This writes `dist/wsterm.app` and a zip for the current architecture. CI does the same for every push to `main` that changes more than Markdown files and the cask, as a universal binary for Apple silicon and Intel; download it from the `wsterm-macos` artifact of the run.
 
-To publish a release, set `version` in `Cargo.toml`, commit it together with the updated `Cargo.lock`, and push a matching tag such as `v0.1.0`. CI attaches the zip to a GitHub release and points `Casks/wsterm.rb` at it on `main`.
+To publish a release, set `version` in `Cargo.toml`, commit it together with the updated `Cargo.lock`, push it to `main`, and then push a matching tag such as `v0.1.0`. The tag does not build again: CI waits for the run on `main` for the same commit, attaches its zip to a GitHub release and points `Casks/wsterm.rb` at it. Without a successful run nothing is released. If that run was cancelled or got no macOS runner, rerun it, then rerun the release.
 
 Installed copies update themselves from the latest release. They expect a `vX.Y.Z` tag and a zip named `*-macos-universal.zip`, and check its SHA-256 digest from the GitHub API, its code signature, bundle ID and version. The signature is ad-hoc, so these checks catch corruption but trust whoever can publish releases. `cargo run` never updates.
 

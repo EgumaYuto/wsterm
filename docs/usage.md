@@ -116,8 +116,11 @@ When you quit and open wsterm again, it restores:
 - workspace names and agent names you set
 - each tab's working directory (if a directory no longer exists, its closest existing parent)
 - the font size set with ⌘+ / ⌘-
+- the Claude Code sessions that were running, each in its own tab
 
-The shells themselves start fresh. Screen contents and scrollback are not kept, and Claude Code is not started again. Run `claude --continue` in the tab to resume the last conversation.
+The shells themselves start fresh. Screen contents and scrollback are not kept.
+
+To resume a session, wsterm types `claude --resume` with the session's ID into the new shell. Options you had passed to `claude`, such as `--model`, are not repeated. A session without any messages starts as a new one, and a session whose directory no longer exists is not resumed. To start with plain shells instead, uncheck 起動時に前回の会話を開き直す (Reopen the previous conversations at launch) in the settings, or set `resume = false` under `[claude]`.
 
 State is saved about every 0.7 seconds while wsterm runs, and when it quits, to `~/Library/Application Support/wsterm/state.json`. If that file cannot be read, wsterm shows an error, starts with a new workspace and keeps the broken file as `state.json.broken`.
 
@@ -131,7 +134,7 @@ The settings have three tabs:
 
 - **外観 (Appearance)**: font, font size, line height, padding, sidebar width and background opacity. The font list shows the monospaced fonts installed on your Mac.
 - **配色 (Colors)**: pick one of the themes, or open 色を個別に変える (Change colors one by one) to set each color, including the 16 ANSI colors. The themes are Catppuccin Mocha (the default), Tokyo Night, Dracula, Nord, Gruvbox Dark, One Dark, Solarized Dark, Solarized Light and Catppuccin Latte.
-- **アップデート (Update)**: the current version and the switch for automatic updates.
+- **一般 (General)**: whether to resume Claude Code sessions, the current version and the switch for automatic updates.
 
 At the bottom, すべて既定値に戻す (Reset all to defaults) restores the defaults, and ファイルを開く (Open file) opens the configuration file in your default text editor.
 
@@ -144,6 +147,7 @@ You can edit it by hand. wsterm checks it about every 0.7 seconds and applies ch
 | Key | Default | Allowed values |
 |---|---|---|
 | `[update]` `auto` | `true` | `true` or `false`. Takes effect the next time wsterm starts |
+| `[claude]` `resume` | `true` | `true` or `false`. Whether to resume Claude Code sessions when restoring workspaces |
 | `[font]` `family` | `"Menlo"` | Any installed font family. Use a monospaced one |
 | `[font]` `size` | `13.0` | 8 to 32 |
 | `[font]` `line_height` | `1.0` | 0.8 to 2.0. Values above 1.0 leave gaps in vertical box-drawing lines |
@@ -179,9 +183,9 @@ If the font is not installed, wsterm shows an error and uses Menlo. Japanese cha
 
 When started from `wsterm.app`, wsterm checks [GitHub releases](https://github.com/EgumaYuto/wsterm/releases) when it starts and then every hour. When a newer version is out, it downloads it next to the app in the background and checks its SHA-256 checksum, code signature, bundle ID and version. A failed check is shown as an error, and nothing is replaced.
 
-Once the download is ready, a notice shows above the terminal, and the new version is installed when you quit. To update right away, click the button in the notice. Your workspaces are restored after the restart, but programs running in the terminals stop. If Claude Code is running, the button says so.
+Once the download is ready, a notice shows above the terminal, and the new version is installed when you quit. To update right away, click the button in the notice. Your workspaces and Claude Code sessions are restored after the restart, but other programs running in the terminals stop. If Claude Code is running, the button says so.
 
-To turn automatic updates off, uncheck the switch in the アップデート tab, or set `auto = false` under `[update]`, then restart wsterm.
+To turn automatic updates off, uncheck the switch in the 一般 tab, or set `auto = false` under `[update]`, then restart wsterm.
 
 ## Troubleshooting
 
@@ -192,6 +196,7 @@ To turn automatic updates off, uncheck the switch in the アップデート tab,
 | An error about the configuration file | Fix the mistake it describes in `~/.config/wsterm/config.toml` and save |
 | "フォントが見つかりません" (font not found) | Check the font family name, or pick a font in the settings |
 | Workspaces were not restored | Another copy of wsterm may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken` |
+| A Claude Code session was not resumed | Run `claude --resume` in the tab and pick it from the list. Sessions that ran in wsterm 0.1.5 or earlier were not recorded |
 | A Claude Code tab does not show as an agent | wsterm looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized |
 
 Error messages appear above the terminal. Click one to dismiss it. Errors about the configuration file or the font stay until you fix the cause.
