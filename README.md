@@ -14,6 +14,13 @@ brew install --cask egumayuto/wsterm/wsterm
 open -a wsterm
 ```
 
+Or in a Brewfile:
+
+```ruby
+tap "egumayuto/wsterm", "https://github.com/EgumaYuto/wsterm"
+cask "egumayuto/wsterm/wsterm", trusted: true
+```
+
 Without Homebrew:
 
 ```sh
