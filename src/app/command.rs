@@ -39,11 +39,17 @@ pub enum Command {
     Focus(TermId),
     CycleWorkspace(isize),
     CyclePane(isize),
+    /// Sets the shares of the width of these panes.
+    SetWidths(Vec<(TermId, f32)>),
     /// Changes the font size by this many points.
     Zoom(f32),
     ResetZoom,
     /// Opens the settings, or focuses them if they are open.
     OpenSettings,
+    /// Checks for a new version, or quits to install it if it is ready.
+    Update,
+    /// Hides the error that is showing.
+    DismissError,
 }
 
 /// Takes the shortcuts pressed in this frame out of the input. Returns them in the order of the checks below,
