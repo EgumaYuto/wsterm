@@ -1280,7 +1280,7 @@ mod tests {
         let mut h = Harness::new("update");
         h.update_ready(Path::new("/nonexistent/cabostty.app"));
         assert!(!h.closing);
-        h.click_text(t!("update.button"));
+        h.click_text(&t!("update.ready", version = "9.9.9"));
         assert!(h.closing);
     }
 
@@ -1289,7 +1289,7 @@ mod tests {
         let mut h = Harness::new("update-agent");
         h.run_claude();
         h.update_ready(Path::new("/nonexistent/cabostty.app"));
-        h.click_text(t!("update.button"));
+        h.click_text(&t!("update.ready", version = "9.9.9"));
         assert!(!h.closing, "the first click only asks");
         h.frame(vec![]);
         h.click_text(t!("update.confirm"));

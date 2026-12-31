@@ -21,8 +21,8 @@ pub struct Updates {
     /// None if this instance cannot update the app.
     updater: Option<Updater>,
     state: UpdateState,
-    /// The user asked for the check in progress, so report it if it fails.
-    check_requested: bool,
+    /// The user asked for the check or download in progress, so show each step, and report a failed check.
+    requested: bool,
     /// When the user asked to update while an agent was running. A second click updates.
     armed: Option<Instant>,
     relaunch: bool,
@@ -31,7 +31,7 @@ pub struct Updates {
 impl Updates {
     /// Never updates if `updater` is None.
     pub fn new(updater: Option<Updater>) -> Self {
-        Self { updater, state: UpdateState::Idle, check_requested: false, armed: None, relaunch: false }
+        Self { updater, state: UpdateState::Idle, requested: false, armed: None, relaunch: false }
     }
 
     /// Follows what the updater did since the last call. Returns an error to show.
@@ -41,12 +41,13 @@ impl Updates {
         while let Ok(event) = updater.events.try_recv() {
             self.state = match event {
                 Event::Checking => UpdateState::Checking,
-                Event::UpToDate => UpdateState::UpToDate(Instant::now()),
+                Event::UpToDate if self.requested => UpdateState::UpToDate(Instant::now()),
+                Event::UpToDate => UpdateState::Idle,
                 Event::Downloading(version) => UpdateState::Downloading(version),
                 Event::Ready(update) => UpdateState::Ready(update),
                 Event::CheckFailed(e) => {
                     // Being offline is normal, so report it only if the user asked.
-                    if self.check_requested {
+                    if self.requested {
                         error = Some(t!("error.update_check", error = e));
                     }
                     UpdateState::Idle
@@ -56,9 +57,13 @@ impl Updates {
                     UpdateState::Idle
                 }
             };
-            self.check_requested &= matches!(self.state, UpdateState::Checking);
+            self.requested &= self.busy();
         }
         error
+    }
+
+    fn busy(&self) -> bool {
+        matches!(self.state, UpdateState::Checking | UpdateState::Downloading(_))
     }
 
     /// A new version is ready to install.
@@ -71,21 +76,28 @@ impl Updates {
     }
 
     /// What to show now. None if this instance cannot update the app.
+    /// Shows a check or download only if the user asked for it.
     pub fn button(&self) -> Option<UpdateButton> {
         self.updater.as_ref()?;
         let (label, hint) = match &self.state {
-            UpdateState::Checking => return Some(UpdateButton::Status(t!("update.checking").to_owned())),
+            UpdateState::Checking if self.requested => {
+                return Some(UpdateButton::Status(t!("update.checking").to_owned()));
+            }
             UpdateState::UpToDate(at) if at.elapsed() < SHOWN => {
                 return Some(UpdateButton::Status(t!("update.up_to_date").to_owned()));
             }
-            UpdateState::Downloading(version) => {
+            UpdateState::Downloading(version) if self.requested => {
                 return Some(UpdateButton::Status(t!("update.downloading", version = version)));
             }
-            UpdateState::Ready(_) if self.armed() => (t!("update.confirm"), t!("update.confirm_hint").to_owned()),
-            UpdateState::Ready(update) => (t!("update.button"), t!("update.install", version = update.version)),
-            _ => (t!("update.button"), t!("update.check", version = env!("CARGO_PKG_VERSION"))),
+            UpdateState::Ready(_) if self.armed() => {
+                (t!("update.confirm").to_owned(), t!("update.confirm_hint").to_owned())
+            }
+            UpdateState::Ready(update) => {
+                (t!("update.ready", version = update.version), t!("update.install", version = update.version))
+            }
+            _ => (t!("update.button").to_owned(), t!("update.check", version = env!("CARGO_PKG_VERSION"))),
         };
-        Some(UpdateButton::Button { label, hint, dot: self.ready() })
+        Some(UpdateButton::Button { label, hint, ready: self.ready() })
     }
 
     /// Handles a click on the button: checks for an update, or returns true if the app should quit to install one.
@@ -93,8 +105,11 @@ impl Updates {
     pub fn click(&mut self, agent_running: bool) -> bool {
         let Some(updater) = &self.updater else { return false };
         if !self.ready() {
-            self.check_requested = true;
-            updater.check();
+            self.requested = true;
+            // Follow an automatic check already in progress instead of adding another one.
+            if !self.busy() {
+                updater.check();
+            }
         } else if agent_running && !self.armed() {
             self.armed = Some(Instant::now());
         } else {
@@ -140,18 +155,69 @@ mod tests {
         }
     }
 
-    /// Label of the button, and whether it has a dot.
-    fn label(updates: &Updates) -> (&'static str, bool) {
+    /// Label of the button, and whether it looks like a notification.
+    fn label(updates: &Updates) -> (String, bool) {
         match updates.button() {
-            Some(UpdateButton::Button { label, dot, .. }) => (label, dot),
+            Some(UpdateButton::Button { label, ready, .. }) => (label, ready),
             _ => panic!("no button"),
         }
     }
 
+    /// The button while there is nothing to tell.
+    fn plain() -> (String, bool) {
+        (t!("update.button").to_owned(), false)
+    }
+
+    fn notification() -> (String, bool) {
+        (t!("update.ready", version = "9.9.9"), true)
+    }
+
     #[test]
-    fn follows_the_events() {
+    fn an_automatic_update_shows_only_when_ready() {
         let (mut updates, events, _requests) = start();
-        assert_eq!(label(&updates), (t!("update.button"), false));
+        assert_eq!(label(&updates), plain());
+        for event in [Event::Checking, Event::UpToDate, Event::Checking, Event::Downloading("9.9.9".into())] {
+            let step = format!("{event:?}");
+            events.send(event).unwrap();
+            assert_eq!(updates.handle_events(), None);
+            assert_eq!(label(&updates), plain(), "{step}");
+        }
+        events.send(ready()).unwrap();
+        assert_eq!(updates.handle_events(), None);
+        assert!(updates.ready());
+        assert_eq!(label(&updates), notification());
+        assert!(label(&updates).0.contains("9.9.9"));
+    }
+
+    #[test]
+    fn a_click_during_an_automatic_update_shows_the_rest() {
+        let (mut updates, events, requests) = start();
+        events.send(Event::Checking).unwrap();
+        updates.handle_events();
+        assert!(!updates.click(false));
+        assert_eq!(status(&updates), t!("update.checking"));
+        events.send(Event::UpToDate).unwrap();
+        updates.handle_events();
+        assert_eq!(status(&updates), t!("update.up_to_date"));
+
+        events.send(Event::Checking).unwrap();
+        events.send(Event::Downloading("9.9.9".into())).unwrap();
+        updates.handle_events();
+        assert_eq!(label(&updates), plain(), "the next check is automatic again");
+        assert!(!updates.click(false));
+        assert_eq!(status(&updates), t!("update.downloading", version = "9.9.9"));
+        assert!(requests.try_recv().is_err(), "no second check follows");
+
+        events.send(ready()).unwrap();
+        updates.handle_events();
+        assert_eq!(label(&updates), notification());
+    }
+
+    #[test]
+    fn a_click_shows_each_step() {
+        let (mut updates, events, requests) = start();
+        assert!(!updates.click(false));
+        assert!(requests.try_recv().is_ok());
 
         events.send(Event::Checking).unwrap();
         assert_eq!(updates.handle_events(), None);
@@ -161,8 +227,10 @@ mod tests {
         updates.handle_events();
         assert_eq!(status(&updates), t!("update.up_to_date"));
         updates.state = UpdateState::UpToDate(Instant::now() - SHOWN);
-        assert_eq!(label(&updates), (t!("update.button"), false), "it shows only for a while");
+        assert_eq!(label(&updates), plain(), "it shows only for a while");
 
+        updates.click(false);
+        events.send(Event::Checking).unwrap();
         events.send(Event::Downloading("9.9.9".into())).unwrap();
         updates.handle_events();
         assert_eq!(status(&updates), t!("update.downloading", version = "9.9.9"));
@@ -170,7 +238,7 @@ mod tests {
         events.send(ready()).unwrap();
         assert_eq!(updates.handle_events(), None);
         assert!(updates.ready());
-        assert_eq!(label(&updates), (t!("update.button"), true));
+        assert_eq!(label(&updates), notification());
     }
 
     #[test]
@@ -195,7 +263,7 @@ mod tests {
         assert!(!updates.click(false), "checking does not quit");
         assert!(requests.try_recv().is_ok());
         assert_eq!(fail(&mut updates), Some(t!("error.update_check", error = "offline")));
-        assert_eq!(label(&updates), (t!("update.button"), false));
+        assert_eq!(label(&updates), plain());
 
         assert_eq!(fail(&mut updates), None, "the next check is automatic again");
     }
@@ -206,7 +274,7 @@ mod tests {
         events.send(Event::Downloading("9.9.9".into())).unwrap();
         events.send(Event::DownloadFailed("disk full".into())).unwrap();
         assert_eq!(updates.handle_events(), Some(t!("error.update", error = "disk full")));
-        assert_eq!(label(&updates), (t!("update.button"), false));
+        assert_eq!(label(&updates), plain());
     }
 
     #[test]
@@ -215,11 +283,11 @@ mod tests {
         events.send(ready()).unwrap();
         updates.handle_events();
         assert!(!updates.click(true), "the first click only asks");
-        assert_eq!(label(&updates), (t!("update.confirm"), true));
+        assert_eq!(label(&updates), (t!("update.confirm").to_owned(), true));
 
         // Later, it asks again.
         updates.armed = Some(Instant::now() - SHOWN);
-        assert_eq!(label(&updates), (t!("update.button"), true));
+        assert_eq!(label(&updates), notification());
         assert!(!updates.click(true), "the first click was too long ago");
         assert!(!updates.relaunch);
         assert!(updates.click(true));
