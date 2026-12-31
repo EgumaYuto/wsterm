@@ -62,12 +62,17 @@ jobs:
             2. Read development-main.md, the development guide on main, and the code around each change. Its Pitfalls must hold.
             3. Look for bugs, lost or changed behavior that the description does not mention, data loss, deadlocks, security problems, claims in the description that the code contradicts, and missing tests for risky changes.
 
-            Report only problems you confirmed in the code and that are worth fixing before merging. CI already checks formatting, clippy and tests, so skip those, along with style preferences and praise. Do not post an earlier inline comment again if it still stands, but count it.
+            Report two kinds of findings, and only what you confirmed in the code. CI already checks formatting, clippy and tests, so skip those, along with style preferences and praise.
 
-            Put each problem in an inline comment on the relevant line: what goes wrong, when, and a suggested fix. Then return the result:
+            - Problems: must be fixed before merging.
+            - Optional improvements: clearly make this change simpler, safer or easier to maintain, but can be left out. Report at most three, and none if an earlier review of this pull request exists, so that reviews come to an end.
 
-            - `problems`: how many problems must be fixed before merging, including earlier ones that still stand. With 0, this pull request is approved and can be merged without another review. If you could not review the whole change, count that as a problem.
-            - `summary`: at most five sentences, with the problems or that you found none, and anything important you could not check. It is posted for you.
+            Put each finding in an inline comment on the relevant line: what is wrong or could be better, when it matters, and a suggested fix. Start optional ones with "Optional: ". Do not post an earlier comment again. Count an earlier problem if it still stands, but not if a reply shows that it was wrong and the code agrees.
+
+            Then return the result:
+
+            - `problems`: how many problems must be fixed before merging, including earlier ones that still stand, but without optional improvements. With 0, this pull request is approved and can be merged without another review. If you could not review the whole change, count that as a problem.
+            - `summary`: at most five sentences, with the problems or that you found none, how many optional improvements you suggested, and anything important you could not check. It is posted for you.
 
             Write in English.
       - name: Approve or comment
