@@ -68,6 +68,10 @@ Installed copies update themselves from the latest release. They expect a `vX.Y.
 
 The app has an ad-hoc signature only. It is not notarized, which would need an Apple Developer account.
 
+## Reviews
+
+`.github/workflows/review.yml` lets Claude comment on pull requests from branches of this repository, except those from Renovate. It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret, made with `claude setup-token`. Its comments are advice: a person approves and merges.
+
 ## Dependency updates
 
 Renovate runs every Monday from `.github/workflows/renovate.yml` and opens pull requests for releases at least 7 days old. Compatible crate updates merge automatically once CI passes. These wait for review:
