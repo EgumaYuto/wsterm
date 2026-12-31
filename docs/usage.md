@@ -195,9 +195,9 @@ If the font is not installed, cabostty shows an error and uses Menlo. Japanese c
 
 When started from `cabostty.app`, cabostty checks [GitHub releases](https://github.com/cabostty/cabostty/releases) when it starts and then every hour. When a newer version is out, it downloads it next to the app in the background and checks its SHA-256 checksum, code signature, bundle ID and version. A failed check is shown as an error, and nothing is replaced.
 
-To check at any other time, click **Update** at the top right of the window. This also works while automatic updates are off. It shows whether you are up to date or a new version is downloading. Full screen hides the title bar and this button.
+To check at any other time, click **Update** at the top right of the window. This also works while automatic updates are off. The button then shows whether you are up to date or a new version is downloading. Checks and downloads that cabostty starts on its own do not change the button; click it to see their progress. Full screen hides the title bar and this button until an update is ready.
 
-Once the download is ready, a red dot appears on the button, and the new version is installed when you quit. To update right away, click the button. Your workspaces and Claude Code sessions are restored after the restart, but other programs running in the terminals stop. If Claude Code is running, the button asks you to click a second time.
+Once the download is ready, the button is filled with the accent color, gets a red dot and shows the new version, such as **Update to 0.3.0**. The new version is installed when you quit. To update right away, click the button. Your workspaces and Claude Code sessions are restored after the restart, but other programs running in the terminals stop. If Claude Code is running, the button asks you to click a second time.
 
 To turn automatic updates off, uncheck the switch in the **General** tab, or set `auto = false` under `[update]`, then restart cabostty.
 

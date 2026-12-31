@@ -1,6 +1,6 @@
 //! Colors of the sidebar, the settings and other egui widgets, from the configured ones.
 
-use eframe::egui::{self, Theme, Visuals};
+use eframe::egui::{self, Color32, Rgba, Theme, Visuals};
 
 use crate::style::Colors;
 
@@ -26,4 +26,35 @@ pub fn visuals(c: &Colors) -> (Theme, Visuals) {
     visuals.selection.bg_fill = c.selection;
     visuals.selection.stroke.color = c.foreground;
     (theme, visuals)
+}
+
+/// Black or white, whichever is easier to read on `fill`.
+pub fn text_on(fill: Color32) -> Color32 {
+    if contrast(Color32::BLACK, fill) > contrast(Color32::WHITE, fill) { Color32::BLACK } else { Color32::WHITE }
+}
+
+/// Contrast ratio of two opaque colors as defined by WCAG, from 1 to 21.
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let luminance = |color| {
+        let c = Rgba::from(color);
+        0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::themes::THEMES;
+
+    #[test]
+    fn text_is_readable_on_the_accent_of_all_themes() {
+        for theme in &THEMES {
+            let accent = theme.colors().accent;
+            let ratio = contrast(text_on(accent), accent);
+            // The minimum that WCAG asks for small text.
+            assert!(ratio >= 4.5, "{}: {ratio}", theme.name);
+        }
+    }
 }
