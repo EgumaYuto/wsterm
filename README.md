@@ -4,7 +4,7 @@
 
 A macOS terminal for working alongside Claude Code.
 
-For a full guide, see [docs/usage.md](docs/usage.md).
+For a full guide, see [docs/usage.md](docs/usage.md) ([日本語](docs/usage.ja.md)).
 
 ## Install
 
