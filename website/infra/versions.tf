@@ -1,14 +1,13 @@
 terraform {
   required_version = ">= 1.12"
 
+  # The bucket name contains the account ID, so it is passed to `terraform init` (see website/README.md).
   backend "s3" {
-    bucket              = "wsterm-tfstate-463640638467"
-    key                 = "website/terraform.tfstate"
-    region              = "ap-northeast-1"
-    profile             = "workloads-wsterm"
-    allowed_account_ids = ["463640638467"]
-    encrypt             = true
-    use_lockfile        = true
+    key          = "website/terraform.tfstate"
+    region       = "ap-northeast-1"
+    profile      = "workloads-wsterm"
+    encrypt      = true
+    use_lockfile = true
   }
 
   required_providers {
@@ -29,9 +28,8 @@ terraform {
 }
 
 provider "aws" {
-  region              = local.region
-  profile             = local.profile
-  allowed_account_ids = [local.account_id]
+  region  = local.region
+  profile = local.profile
 
   default_tags {
     tags = local.tags

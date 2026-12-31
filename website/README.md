@@ -24,11 +24,12 @@ Always use the script. If the app does not exist, `aws amplifygen3 deploy` on it
 
 ```sh
 cd website/infra
-terraform init
+account=$(aws sts get-caller-identity --profile workloads-wsterm --query Account --output text)
+terraform init -backend-config="bucket=wsterm-tfstate-$account"
 terraform plan
 terraform apply
 ```
 
-The state is in the S3 bucket `wsterm-tfstate-463640638467`, which was created by hand with versioning on and public access blocked.
+The state is in the S3 bucket `wsterm-tfstate-<account ID>`, which was created by hand with versioning on and public access blocked.
 
 To take the site down, run `terraform destroy`. The bucket and the CloudWatch log groups under `/aws/amplifygen3/wsterm` stay until you delete them.
