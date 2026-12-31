@@ -59,7 +59,15 @@ To add a language, add a file in `locales/` and a variant to `Language` in `src/
 mise exec -- scripts/bundle.sh
 ```
 
-This writes `dist/cabostty.app` and a zip for the current architecture. CI does the same for every push to `main` that changes more than Markdown files and the cask, as a universal binary for Apple silicon and Intel; download it from the `cabostty-macos` artifact of the run.
+This writes `dist/cabostty.app` and a zip for the current architecture. CI builds a universal binary for Apple silicon and Intel; download it from the `cabostty-macos` artifact of the run.
+
+macOS runners are scarce, so the `build` job, which also runs the tests, is skipped unless one of these holds:
+
+- the version in `Cargo.toml` has no tag yet, so a release is coming, or the tag is on this commit
+- the pull request is from a fork or from Renovate
+- the pull request changes `ci.yml` or `scripts/`
+
+It is always skipped for changes to only Markdown files and the cask. For all other pull requests, run `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked` on a Mac, on top of the latest `main`, before merging.
 
 To publish a release, set `version` in `Cargo.toml`, commit it together with the updated `Cargo.lock`, merge it to `main`, and then push a matching tag such as `v0.1.0`. The tag does not build again: CI waits for the run on `main` for the same commit, attaches its zip to a GitHub release and points `Casks/cabostty.rb` at it. Without a successful run nothing is released. If that run got no macOS runner, rerun it, then rerun the release.
 
