@@ -1,11 +1,11 @@
-//! The panes of a workspace, side by side, with dividers to change their widths.
+//! The panes of a tab, side by side, with dividers to change their widths.
 
 use std::collections::HashMap;
 
 use eframe::egui::{self, Sense, Ui, vec2};
 
 use crate::app::command::Command;
-use crate::model::{TermId, Workspace};
+use crate::model::{Tab, TermId};
 use crate::style::Style;
 use crate::terminal::session::Session;
 use crate::terminal::view::TermView;
@@ -15,7 +15,7 @@ const MIN_WIDTH: f32 = 60.0;
 
 /// Draws the panes. Terminals are resized and get input here; everything else is up to the commands it returns.
 pub struct Panes<'a> {
-    pub workspace: &'a Workspace,
+    pub tab: &'a Tab,
     pub sessions: &'a mut HashMap<TermId, Session>,
     pub views: &'a mut HashMap<TermId, TermView>,
     pub style: &'a Style,
@@ -27,7 +27,7 @@ pub struct Panes<'a> {
 impl Panes<'_> {
     pub fn show(self, ui: &mut Ui) -> Vec<Command> {
         let mut commands = Vec::new();
-        let panes = &self.workspace.panes;
+        let panes = &self.tab.panes;
         let area = ui.available_rect_before_wrap();
         let count = panes.len();
         let total: f32 = panes.iter().map(|p| p.width).sum();
@@ -41,7 +41,7 @@ impl Panes<'_> {
             left += size.x + DIVIDER;
         }
         // The command runs after drawing, but the clicked pane already gets the input of this frame.
-        let mut active = self.workspace.active;
+        let mut active = self.tab.active;
         if ui.input(|i| i.pointer.primary_pressed())
             && let Some(clicked) = rects.iter().position(|&r| ui.rect_contains_pointer(r))
         {

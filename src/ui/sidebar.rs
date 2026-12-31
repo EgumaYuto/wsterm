@@ -1,11 +1,11 @@
-//! The sidebar: workspaces, and the agents running in them.
+//! The sidebar: tabs, and the agents running in them.
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, Color32, Key, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 use crate::app::command::{Command, Target};
 use crate::i18n::t;
-use crate::model::{Model, Place, Status, Workspace};
+use crate::model::{Model, Place, Status, Tab};
 use crate::style::Colors;
 
 /// A name being typed in the sidebar.
@@ -47,7 +47,7 @@ impl<'a> Sidebar<'a> {
     pub fn show(mut self, ui: &mut Ui) -> Vec<Command> {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(t!("sidebar.workspaces")).color(self.colors.muted).small());
+            ui.label(RichText::new(t!("sidebar.tabs")).color(self.colors.muted).small());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("+").on_hover_text(t!("sidebar.new_terminal")).clicked() {
                     self.commands.push(Command::Open);
@@ -60,9 +60,9 @@ impl<'a> Sidebar<'a> {
         ui.add_space(4.0);
 
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for (i, ws) in self.model.workspaces.iter().enumerate() {
-                self.workspace(ui, i, ws);
-                self.workspace_agents(ui, ws);
+            for (i, tab) in self.model.tabs.iter().enumerate() {
+                self.tab(ui, i, tab);
+                self.tab_agents(ui, tab);
             }
             self.agents(ui);
             self.others(ui);
@@ -70,17 +70,17 @@ impl<'a> Sidebar<'a> {
         self.commands
     }
 
-    fn workspace(&mut self, ui: &mut Ui, index: usize, ws: &Workspace) {
-        let target = Target::Workspace(ws.id);
+    fn tab(&mut self, ui: &mut Ui, index: usize, tab: &Tab) {
+        let target = Target::Tab(tab.id);
         if self.rename_field(ui, target) {
             return;
         }
-        let name = RichText::new(ws.label()).strong();
+        let name = RichText::new(tab.label()).strong();
         let r = row(ui, index == self.model.active, None, name, None, Sense::click());
         let close = self.close_button(ui, r.rect, target);
-        let r = r.on_hover_text(t!("sidebar.rename_workspace"));
+        let r = r.on_hover_text(t!("sidebar.rename_tab"));
         if close {
-            self.commands.push(Command::CloseWorkspace(ws.id));
+            self.commands.push(Command::CloseTab(tab.id));
             return;
         }
         if r.clicked() {
@@ -91,9 +91,9 @@ impl<'a> Sidebar<'a> {
         }
     }
 
-    /// Lists what runs in a workspace, below its row. The details are in the list of agents.
-    fn workspace_agents(&mut self, ui: &mut Ui, ws: &Workspace) {
-        for pane in ws.panes.iter().filter(|p| p.agent) {
+    /// Lists what runs in a tab, below its row. The details are in the list of agents.
+    fn tab_agents(&mut self, ui: &mut Ui, tab: &Tab) {
+        for pane in tab.panes.iter().filter(|p| p.agent) {
             let (dot, status) = status_look(pane.status, self.colors);
             let text =
                 [pane.agent_label(), status].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
@@ -108,7 +108,7 @@ impl<'a> Sidebar<'a> {
         }
     }
 
-    /// Lists every running Claude Code, whatever its workspace.
+    /// Lists every running Claude Code, whatever its tab.
     fn agents(&mut self, ui: &mut Ui) {
         let mut agents = self.model.agents().peekable();
         if agents.peek().is_none() {
@@ -118,14 +118,14 @@ impl<'a> Sidebar<'a> {
         ui.label(RichText::new(t!("sidebar.agents")).color(self.colors.muted).small());
         ui.add_space(4.0);
         let active = self.model.active_term();
-        for (ws, pane) in agents {
+        for (tab, pane) in agents {
             let target = Target::Pane(pane.id);
             if self.rename_field(ui, target) {
                 continue;
             }
             let (dot, status) = status_look(pane.status, self.colors);
             let detail = [status, &pane.title].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-            let name = RichText::new(pane.own_name().unwrap_or(ws.label()));
+            let name = RichText::new(pane.own_name().unwrap_or(tab.label()));
             let (mark, detail) = (Some((Mark::Dot, dot)), Some((detail.as_str(), self.colors.muted)));
             let r = row(ui, active == Some(pane.id), mark, name, detail, Sense::click())
                 .on_hover_text(t!("sidebar.rename_agent"));
@@ -163,7 +163,7 @@ impl<'a> Sidebar<'a> {
             let detail = Some((detail.as_str(), self.colors.muted));
             let sense = if agent.job.is_some() { Sense::click() } else { Sense::hover() };
             let r = row(ui, false, Some((mark, color)), RichText::new(&agent.label), detail, sense);
-            // A new workspace moves this list, so the second click of a double click can hit another agent.
+            // A new tab moves this list, so the second click of a double click can hit another agent.
             let again = r.double_clicked() || r.triple_clicked();
             if let Some(job) = agent.job.as_ref().filter(|_| r.clicked() && !again) {
                 self.commands.push(Command::Attach(job.clone()));
@@ -218,7 +218,7 @@ impl<'a> Sidebar<'a> {
         let stroke = egui::Stroke::new(1.3, color);
         ui.painter().line_segment([cross.left_top(), cross.right_bottom()], stroke);
         ui.painter().line_segment([cross.right_top(), cross.left_bottom()], stroke);
-        response.on_hover_text(t!("sidebar.close_workspace")).clicked()
+        response.on_hover_text(t!("sidebar.close_tab")).clicked()
     }
 }
 

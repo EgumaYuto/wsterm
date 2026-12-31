@@ -10,7 +10,7 @@
 #auto = true
 
 [claude]
-# Resume Claude Code sessions when cabostty restores workspaces.
+# Resume Claude Code sessions when cabostty restores tabs.
 #resume = true
 
 [font]

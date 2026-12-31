@@ -2,7 +2,7 @@
 
 English | [日本語](usage.ja.md)
 
-cabostty is a macOS terminal for working alongside Claude Code. It groups your shells into workspaces, notices when Claude Code starts in one of them, and brings everything back the next time you open it.
+cabostty is a macOS terminal for working alongside Claude Code. It groups your shells into tabs, notices when Claude Code starts in one of them, and brings everything back the next time you open it.
 
 This guide describes all features, shortcuts and settings. The [README](../README.md) covers installing and uninstalling.
 
@@ -12,39 +12,39 @@ See [Install](../README.md#install) in the README for Homebrew, the install scri
 
 cabostty updates itself only when it runs from `cabostty.app` in a folder it can write to, such as `/Applications`. If macOS runs the app from a temporary read-only copy, which can happen when you open a browser download straight from the Downloads folder, cabostty asks you to move it. A copy started with `cargo run` never updates itself.
 
-## Workspaces, panes and agents
+## Tabs, panes and agents
 
 The window has a sidebar on the left and a terminal on the right.
 
-- A **workspace** is a group of terminals, usually for one repository or task. The sidebar lists them under "Workspaces", and the title bar shows the name of the current one.
-- A **pane** is one shell. A workspace starts with one pane. When it has two or more, they are shown side by side, with a line above the active one.
-- An **agent** is a pane where Claude Code is running. The sidebar shows it below its workspace, and lists all of them under "Agents", until Claude Code exits.
+- A **tab** is a group of terminals, usually for one repository or task. The sidebar lists them under "Tabs", and the title bar shows the name of the current one.
+- A **pane** is one shell. A tab starts with one pane. When it has two or more, they are shown side by side, with a line above the active one.
+- An **agent** is a pane where Claude Code is running. The sidebar shows it below its tab, and lists all of them under "Agents", until Claude Code exits.
 
 ### First launch
 
-With nothing to restore, cabostty opens one workspace in `~/.cabostty/ws`, creating that directory if needed. You can use it as a scratch area, or `cd` to a project.
+With nothing to restore, cabostty opens one tab in `~/.cabostty/ws`, creating that directory if needed. You can use it as a scratch area, or `cd` to a project.
 
 ### Opening terminals
 
 | To | Do |
 |---|---|
-| Open a terminal in a new workspace | ⌘T, or the `+` button in the sidebar |
-| Choose a directory and open it in a new workspace | ⌘O, or the 📂 button in the sidebar |
+| Open a terminal in a new tab | ⌘T, or the `+` button in the sidebar |
+| Choose a directory and open it in a new tab | ⌘O, or the 📂 button in the sidebar |
 | Open a background session of Claude Code | Click it under "Other agents" in the sidebar |
 | Split the current pane and open a terminal on its right | ⌘D |
 
 ⌘T and ⌘D start in the working directory of the current terminal. The ⌘O dialog also starts there, and can create a new directory.
 
-![⌘T opens a terminal in a new workspace, and ⌘D splits it into two panes. ⌘\[ and a click then switch between the panes, and a line above the active one moves along.](media/panes.en.webp)
+![⌘T opens a terminal in a new tab, and ⌘D splits it into two panes. ⌘\[ and a click then switch between the panes, and a line above the active one moves along.](media/panes.en.webp)
 
 ### Working with Claude Code
 
 Run `claude` in any pane as usual. cabostty checks every terminal's foreground process about every 0.7 seconds:
 
-- While Claude Code runs in a pane, the sidebar shows it below its workspace and in the "Agents" list.
+- While Claude Code runs in a pane, the sidebar shows it below its tab and in the "Agents" list.
 - The pane stays where it is when Claude Code starts or stops, and the focus does not change.
 
-The "Agents" list in the sidebar shows every running Claude Code by its workspace's name, or by the name you gave it. Below that are its status and the terminal title:
+The "Agents" list in the sidebar shows every running Claude Code by its tab's name, or by the name you gave it. Below that are its status and the terminal title:
 
 - **Working** (blue): Claude Code is busy.
 - **Needs your answer** (accent color): it is waiting for you.
@@ -61,7 +61,7 @@ Claude Code that runs outside cabostty is listed below that, under "Other agents
 
 Click the heading to collapse the list or show it again. The heading is hidden when there is nothing to list.
 
-Click a background session to open it. cabostty opens a new workspace in the session's directory and types `claude attach` with the session's ID into the shell. While a pane shows a background session, through a click, `claude attach` or `claude agents`, the session appears under "Agents" with its name and status instead of here. Closing the pane leaves the session running, and it is listed here again. Sessions in another terminal cannot be opened, because cabostty cannot take over their screen.
+Click a background session to open it. cabostty opens a new tab in the session's directory and types `claude attach` with the session's ID into the shell. While a pane shows a background session, through a click, `claude attach` or `claude agents`, the session appears under "Agents" with its name and status instead of here. Closing the pane leaves the session running, and it is listed here again. Sessions in another terminal cannot be opened, because cabostty cannot take over their screen.
 
 To find all this, cabostty reads the arguments, working directory, terminal and start time of processes, and the files in `~/.claude/sessions` (or in `sessions` under `CLAUDE_CONFIG_DIR`). It uses the IDs, name, directory, kind, status and start time of each session, and only reads these files.
 
@@ -72,23 +72,23 @@ Some keys behave differently to suit Claude Code:
 
 ### Names
 
-Workspaces are named automatically after the active pane's directory:
+Tabs are named automatically after the active pane's directory:
 
 - Inside a Git repository: the repository name, followed by the branch in parentheses unless it is `main` or `master`, such as `cabostty (fix-ime)`. Worktrees and submodules work too.
 - In your home directory: `~`.
 - Elsewhere: the directory name.
 
-The name follows you as you `cd`. To set your own name, press ⌘R or double-click the workspace in the sidebar, type it and press Enter. Esc cancels. A name you set stays until you clear it; renaming to an empty name brings the automatic name back.
+The name follows you as you `cd`. To set your own name, press ⌘R or double-click the tab in the sidebar, type it and press Enter. Esc cancels. A name you set stays until you clear it; renaming to an empty name brings the automatic name back.
 
-Agents are listed by their workspace's name. To give one its own name, press ⇧⌘R while the agent's pane is active, or double-click the agent in the sidebar. The name is kept when Claude Code exits and starts again in the same pane.
+Agents are listed by their tab's name. To give one its own name, press ⇧⌘R while the agent's pane is active, or double-click the agent in the sidebar. The name is kept when Claude Code exits and starts again in the same pane.
 
 ### Switching
 
 | To | Do |
 |---|---|
-| Go to workspace 1 to 9 | ⌘1 to ⌘9 |
-| Go to the next or previous workspace | ⇧⌘] / ⇧⌘[ |
-| Go to a workspace or an agent | Click it in the sidebar |
+| Go to tab 1 to 9 | ⌘1 to ⌘9 |
+| Go to the next or previous tab | ⇧⌘] / ⇧⌘[ |
+| Go to a tab or an agent | Click it in the sidebar |
 | Go to the next or previous pane | ⌘] / ⌘[, or ⌥⌘→ / ⌥⌘← |
 | Go to a pane | Click it |
 
@@ -96,7 +96,7 @@ Drag the line between two panes to change their widths. Double-click it to make 
 
 ### Closing
 
-⌘W closes the active pane. To close a workspace with all its panes, point at it in the sidebar and click ×. A pane also closes when its shell exits, for example with `exit`. A workspace disappears with its last pane, and cabostty quits when no workspace is left.
+⌘W closes the active pane. To close a tab with all its panes, point at it in the sidebar and click ×. A pane also closes when its shell exits, for example with `exit`. A tab disappears with its last pane, and cabostty quits when no tab is left.
 
 If Claude Code is running there, cabostty shows a warning first. Press ⌘W or click × again within 3 seconds to close it.
 
@@ -137,13 +137,13 @@ Each shell starts with these variables, which you can use in your shell configur
 
 If `LANG` is not set, as when cabostty is opened from the Finder, it is set to `ja_JP.UTF-8` so that Japanese text displays correctly. `CLAUDECODE` is removed, so Claude Code started inside cabostty does not think it is nested when cabostty itself was started from Claude Code.
 
-## Restoring your workspaces
+## Restoring your tabs
 
 When you quit and open cabostty again, it restores:
 
-- the workspaces, their order and which one was active
-- the panes in each workspace, their widths and which one was active
-- workspace names and agent names you set
+- the tabs, their order and which one was active
+- the panes in each tab, their widths and which one was active
+- tab names and agent names you set
 - each pane's working directory (if a directory no longer exists, its closest existing parent)
 - the font size set with ⌘+ / ⌘-
 - whether the list of other agents is collapsed
@@ -153,21 +153,21 @@ The shells themselves start fresh. Screen contents and scrollback are not kept.
 
 To resume a session, cabostty types `claude --resume` with the session's ID into the new shell. Options you had passed to `claude`, such as `--model`, are not repeated. A session without any messages starts as a new one, and a session whose directory no longer exists is not resumed. A pane that showed a background session starts as a plain shell, and the session keeps running on its own. To start with plain shells instead, uncheck **Resume sessions at launch** in the settings, or set `resume = false` under `[claude]`.
 
-State is saved about every 0.7 seconds while cabostty runs, and when it quits, to `~/Library/Application Support/cabostty/state.json`. If that file is broken, cabostty shows an error, starts with a new workspace and keeps the file as `state.json.broken`. If it cannot be read at all, for example because of its permissions, cabostty leaves it as it is and saves nothing until the next launch.
+State is saved about every 0.7 seconds while cabostty runs, and when it quits, to `~/Library/Application Support/cabostty/state.json`. If that file is broken, cabostty shows an error, starts with a new tab and keeps the file as `state.json.broken`. If it cannot be read at all, for example because of its permissions, cabostty leaves it as it is and saves nothing until the next launch.
 
-You can run several copies of cabostty at once, but only the first one restores and saves workspaces, and only that one updates itself. The others start with a single workspace and forget their windows when they quit.
+You can run several copies of cabostty at once, but only the first one restores and saves tabs, and only that one updates itself. The others start with a single tab and forget their windows when they quit.
 
 ## Settings
 
 Press ⌘, to open the settings in their own window. Changes show in the terminal immediately, and you can keep using the terminal while the settings are open. Pressing ⌘, in the terminal again brings the settings to the front. To close them, press ⌘,, ⌘W or Esc in the settings window, or use its close button.
 
-The settings have three tabs:
+The settings have three pages:
 
 - **Appearance**: font, font size, line height, padding, sidebar width and background transparency (0% is opaque; the file stores it as `background_opacity`). The font list shows the monospaced fonts installed on your Mac.
 - **Colors**: pick one of the themes, or open **Customize colors** to set each color, including the 16 ANSI colors. The themes are [Catppuccin Mocha](https://catppuccin.com/) (the default), Tokyo Night, Dracula, Nord, Gruvbox Dark, One Dark, Solarized Dark, Solarized Light and Catppuccin Latte.
 - **General**: the language (English or Japanese), whether to resume Claude Code sessions, the current version and the switch for automatic updates.
 
-![⌘, opens the settings over the terminal. Clicking a theme in the Colors tab changes the colors of the terminal and of the settings at once.](media/theme.en.webp)
+![⌘, opens the settings over the terminal. Clicking a theme on the Colors page changes the colors of the terminal and of the settings at once.](media/theme.en.webp)
 
 At the bottom, **Reset to defaults** restores the defaults, and **Open file** opens the configuration file in your default text editor.
 
@@ -181,7 +181,7 @@ You can edit it by hand. cabostty checks it about every 0.7 seconds and applies 
 |---|---|---|
 | `[general]` `language` | `"en"` | `"en"` or `"ja"` (Japanese) |
 | `[update]` `auto` | `true` | `true` or `false`. Takes effect the next time cabostty starts |
-| `[claude]` `resume` | `true` | `true` or `false`. Whether to resume Claude Code sessions when restoring workspaces |
+| `[claude]` `resume` | `true` | `true` or `false`. Whether to resume Claude Code sessions when restoring tabs |
 | `[font]` `family` | `"Menlo"` | Any installed font family. Use a monospaced one |
 | `[font]` `size` | `13.0` | 8 to 32 |
 | `[font]` `line_height` | `1.0` | 0.8 to 2.0. Values above 1.0 leave gaps in vertical box-drawing lines |
@@ -219,9 +219,9 @@ When started from `cabostty.app`, cabostty checks [GitHub releases](https://gith
 
 To check at any other time, click **Update** at the top right of the window. This also works while automatic updates are off. The button then shows whether you are up to date or a new version is downloading. Checks and downloads that cabostty starts on its own do not change the button; click it to see their progress. Full screen hides the title bar and this button until an update is ready.
 
-Once the download is ready, the button is filled with the accent color, gets a red dot and shows the new version, such as **Update to 0.3.0**. The new version is installed when you quit. To update right away, click the button. Your workspaces and Claude Code sessions are restored after the restart, but other programs running in the terminals stop. If Claude Code is running, the button asks you to click a second time.
+Once the download is ready, the button is filled with the accent color, gets a red dot and shows the new version, such as **Update to 0.3.0**. The new version is installed when you quit. To update right away, click the button. Your tabs and Claude Code sessions are restored after the restart, but other programs running in the terminals stop. If Claude Code is running, the button asks you to click a second time.
 
-To turn automatic updates off, uncheck the switch in the **General** tab, or set `auto = false` under `[update]`, then restart cabostty.
+To turn automatic updates off, uncheck the switch on the **General** page, or set `auto = false` under `[update]`, then restart cabostty.
 
 ## Troubleshooting
 
@@ -231,7 +231,7 @@ To turn automatic updates off, uncheck the switch in the **General** tab, or set
 | "move cabostty.app to the Applications folder" | Move `cabostty.app` out of the Downloads folder, for example to Applications, and open it again |
 | An error about the configuration file | Fix the mistake it describes in `~/.config/cabostty/config.toml` and save |
 | "Font not found" | Check the font family name, or pick a font in the settings |
-| Workspaces were not restored | Another copy of cabostty may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken`. If the error says that it could not be read, fix its permissions and restart cabostty |
+| Tabs were not restored | Another copy of cabostty may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken`. If the error says that it could not be read, fix its permissions and restart cabostty |
 | A Claude Code session was not resumed | Run `claude --resume` in the pane and pick it from the list. Sessions that ran in cabostty 0.1.5 or earlier were not recorded |
 | A Claude Code pane does not show as an agent | cabostty looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized. It is not listed under "Other agents" either |
 

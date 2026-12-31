@@ -16,7 +16,7 @@ use crate::ui::title_bar::title_bar;
 pub const SIZE: [f32; 2] = [400.0, 560.0];
 
 #[derive(Clone, Copy, PartialEq)]
-enum Tab {
+enum Page {
     Appearance,
     Colors,
     General,
@@ -25,7 +25,7 @@ enum Tab {
 pub struct Settings {
     /// Installed monospaced font families.
     families: BTreeSet<String>,
-    tab: Tab,
+    page: Page,
 }
 
 #[derive(Default)]
@@ -44,7 +44,7 @@ impl Settings {
         let faces = db.faces().filter(|f| f.monospaced);
         // Names starting with a dot are private to macOS.
         let families = faces.filter_map(|f| f.families.first()).map(|(name, _)| name.clone());
-        Self { families: families.filter(|n| !n.starts_with('.')).collect(), tab: Tab::Appearance }
+        Self { families: families.filter(|n| !n.starts_with('.')).collect(), page: Page::Appearance }
     }
 
     /// Fills the settings window. The terminal stays visible in its own window as a live preview.
@@ -59,7 +59,7 @@ impl Settings {
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
             ui.spacing_mut().button_padding = vec2(10.0, 5.0);
-            self.tabs(ui);
+            self.pages(ui);
             ui.add_space(4.0);
 
             egui::Panel::bottom("settings_footer").frame(egui::Frame::new()).show_separator_line(false).show(
@@ -78,11 +78,11 @@ impl Settings {
                 let text = t!("settings.broken");
                 ui.colored_label(ui.visuals().error_fg_color, text);
             }
-            egui::ScrollArea::vertical().id_salt(self.tab as u8).auto_shrink(false).show(ui, |ui| {
-                ui.add_enabled_ui(editable, |ui| match self.tab {
-                    Tab::Appearance => self.appearance(ui, style),
-                    Tab::Colors => colors(ui, &mut style.colors),
-                    Tab::General => general(ui, style),
+            egui::ScrollArea::vertical().id_salt(self.page as u8).auto_shrink(false).show(ui, |ui| {
+                ui.add_enabled_ui(editable, |ui| match self.page {
+                    Page::Appearance => self.appearance(ui, style),
+                    Page::Colors => colors(ui, &mut style.colors),
+                    Page::General => general(ui, style),
                 });
             });
         });
@@ -97,17 +97,17 @@ impl Settings {
         response
     }
 
-    fn tabs(&mut self, ui: &mut Ui) {
-        let tabs = [
-            (Tab::Appearance, t!("settings.appearance")),
-            (Tab::Colors, t!("settings.colors")),
-            (Tab::General, t!("settings.general")),
+    fn pages(&mut self, ui: &mut Ui) {
+        let pages = [
+            (Page::Appearance, t!("settings.appearance")),
+            (Page::Colors, t!("settings.colors")),
+            (Page::General, t!("settings.general")),
         ];
-        ui.columns(tabs.len(), |columns| {
-            for (ui, (tab, label)) in columns.iter_mut().zip(tabs) {
-                let button = egui::Button::selectable(self.tab == tab, label).min_size(vec2(0.0, 28.0));
+        ui.columns(pages.len(), |columns| {
+            for (ui, (page, label)) in columns.iter_mut().zip(pages) {
+                let button = egui::Button::selectable(self.page == page, label).min_size(vec2(0.0, 28.0));
                 if ui.vertical_centered_justified(|ui| ui.add(button)).inner.clicked() {
-                    self.tab = tab;
+                    self.page = page;
                 }
             }
         });
@@ -273,14 +273,14 @@ mod tests {
     use super::*;
     use crate::ui::theme::{contrast, visuals};
 
-    /// Backgrounds that the row of tabs draws. Only the selected tab has one.
-    fn tab_fills(colors: &Colors, tab: Tab) -> Vec<Color32> {
+    /// Backgrounds that the row of pages draws. Only the selected page has one.
+    fn page_fills(colors: &Colors, page: Page) -> Vec<Color32> {
         let ctx = egui::Context::default();
         let (theme, visuals) = visuals(colors);
         ctx.set_theme(theme);
         ctx.set_visuals_of(theme, visuals);
-        let mut settings = Settings { families: BTreeSet::new(), tab };
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| settings.tabs(ui));
+        let mut settings = Settings { families: BTreeSet::new(), page };
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| settings.pages(ui));
         output.textures_delta.clear();
         let fills = output.shapes.drain(..).filter_map(|clipped| match clipped.shape {
             egui::Shape::Rect(rect) if rect.fill != Color32::TRANSPARENT => Some(rect.fill),
@@ -290,15 +290,15 @@ mod tests {
     }
 
     #[test]
-    fn the_selected_tab_stands_out_in_all_themes() {
+    fn the_selected_page_stands_out_in_all_themes() {
         for theme in &THEMES {
             let colors = theme.colors();
             // Also with a custom selection that is the same as the window.
             for selection in [colors.selection, colors.sidebar] {
                 let colors = Colors { selection, ..colors.clone() };
                 let window = visuals(&colors).1.window_fill;
-                for tab in [Tab::Appearance, Tab::Colors, Tab::General] {
-                    let fills = tab_fills(&colors, tab);
+                for page in [Page::Appearance, Page::Colors, Page::General] {
+                    let fills = page_fills(&colors, page);
                     assert_eq!(fills.len(), 1, "{}: {fills:?}", theme.name);
                     let ratio = contrast(fills[0], window);
                     assert!(ratio >= 1.25, "{} with {selection:?}: {ratio}", theme.name);

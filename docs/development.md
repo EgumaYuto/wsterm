@@ -14,9 +14,9 @@ cabostty supports macOS only: process detection and font paths depend on it.
 
 ## Source layout
 
-- `src/model.rs`: workspace and agent rules, independent of the UI and PTY
+- `src/model.rs`: tab and agent rules, independent of the UI and PTY
 - `src/process.rs`: detects Claude Code and the working directory from the foreground process
-- `src/state.rs`: saves and restores workspaces
+- `src/state.rs`: saves and restores tabs
 - `src/update.rs`: downloads, verifies and installs new releases
 - `src/i18n.rs`: text in the user's language, from `locales/*.toml`
 - `src/themes.rs`: color themes offered in the settings
@@ -33,7 +33,7 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/ui/title_bar.rs`: title bar of the main and settings windows, and the update button
 - `src/app/command.rs`: actions of the user as `Command`, and the shortcuts for them
 - `src/app/config.rs`: reads, applies and saves the configuration, and shows the settings window
-- `src/app/restore.rs`: saves the workspaces, and reopens them and resumes Claude Code at the next start; opens background sessions
+- `src/app/restore.rs`: saves the tabs, and reopens them and resumes Claude Code at the next start; opens background sessions
 - `src/app/updates.rs`: follows the check and download of a new release, and installs it on exit
 - `src/ui/theme.rs`: colors of egui widgets from the configured ones
 - `src/app/mod.rs`: order of a frame, running commands and process polling (every 700 ms)
@@ -75,7 +75,7 @@ To add a clip, write a function like `panes` in `src/app/clips.rs` and add it to
 - In `App::ui`, decide `focused` before drawing the sidebar. Otherwise the Enter that confirms a rename also reaches the terminal in the same frame.
 - Do not lock `term` inside an egui `ctx` closure. The PTY thread can request a repaint while holding that lock, which risks a deadlock.
 - To fake `claude` in tests, symlink a system binary instead of copying it. macOS kills copied system binaries.
-- To try the app without touching your saved workspaces, set `HOME` to a temporary directory.
+- To try the app without touching your saved tabs, set `HOME` to a temporary directory.
 
 ## Names
 
