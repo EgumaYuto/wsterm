@@ -1,5 +1,7 @@
 //! The whole window: puts its parts together, and runs the commands.
 
+#[cfg(test)]
+mod clips;
 pub mod command;
 mod config;
 mod restore;
@@ -459,15 +461,15 @@ mod tests {
     use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, pos2, vec2};
     use std::path::Path;
 
-    const CMD: Modifiers = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
+    pub(super) const CMD: Modifiers = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
     const SHIFT_CMD: Modifiers = Modifiers { shift: true, ..CMD };
 
     /// A temporary home directory, removed at the end of the test.
-    struct Home(PathBuf);
+    pub(super) struct Home(pub(super) PathBuf);
 
     impl Home {
         /// `test` must be unique, because tests run at the same time.
-        fn new(test: &str) -> Self {
+        pub(super) fn new(test: &str) -> Self {
             let dir = std::env::temp_dir().join(format!("cabostty-app-{test}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
@@ -477,7 +479,7 @@ mod tests {
         }
 
         /// Never resumes, because that would type `claude` into a shell and could start the real one.
-        fn configure(&self, config: &str) {
+        pub(super) fn configure(&self, config: &str) {
             let dir = self.0.join(".config/cabostty");
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("config.toml"), format!("[claude]\nresume = false\n{config}")).unwrap();
@@ -665,13 +667,17 @@ mod tests {
         }
     }
 
-    fn key_event(modifiers: Modifiers, key: Key) -> Event {
+    pub(super) fn key_event(modifiers: Modifiers, key: Key) -> Event {
         Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
     }
 
     /// Text in the active terminal.
     fn screen(app: &App) -> String {
-        let Some(session) = app.model.active_term().and_then(|id| app.sessions.get(&id)) else { return String::new() };
+        app.model.active_term().and_then(|id| app.sessions.get(&id)).map(text_in).unwrap_or_default()
+    }
+
+    /// Text in a terminal.
+    pub(super) fn text_in(session: &Session) -> String {
         let term = session.term.lock();
         term.renderable_content().display_iter.map(|c| c.c).collect()
     }

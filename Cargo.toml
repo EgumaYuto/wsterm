@@ -15,3 +15,9 @@ serde_json = "1.0.157"
 toml = "1.2.3"
 toml_edit = "0.25.22"
 unicode-width = "0.2.3"
+
+# For the clips in docs/media (src/app/clips.rs). The `egui` crates must have the same version as `eframe`.
+[dev-dependencies]
+egui_kittest = { version = "0.38.1", features = ["wgpu"] }
+egui_system_font_provider = "0.38.1"
+image-webp = "0.2.5"
