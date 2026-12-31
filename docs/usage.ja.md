@@ -4,7 +4,7 @@
 
 cabostty は、Claude Code と並んで作業するための macOS 用ターミナルです。シェルを Workspace にまとめ、どれかで Claude Code が起動したことに気づき、次に開いたときにはすべてを元どおりに戻します。
 
-[README](../README.md) は短いリファレンスです。このガイドでは同じ機能を、もう少し詳しく説明します。
+このガイドでは、すべての機能、ショートカット、設定を説明します。インストールとアンインストールの方法は [README](../README.md) にあります。
 
 ## インストール
 
@@ -146,7 +146,7 @@ cabostty は同時にいくつも動かせますが、Workspace を復元して�
 設定には 3 つのタブがあります。
 
 - **外観**(Appearance): フォント、文字の大きさ、行の高さ、余白、サイドバーの幅、背景の透明度(0% が不透明。ファイルには `background_opacity` として保存されます)。フォントの一覧には、Mac に入っている等幅フォントが並びます。
-- **配色**(Colors): テーマを 1 つ選ぶか、**色を個別に変える**(Customize colors)を開いて、16 個の ANSI 色も含めて色を 1 つずつ設定します。テーマは Catppuccin Mocha(既定)、Tokyo Night、Dracula、Nord、Gruvbox Dark、One Dark、Solarized Dark、Solarized Light、Catppuccin Latte です。
+- **配色**(Colors): テーマを 1 つ選ぶか、**色を個別に変える**(Customize colors)を開いて、16 個の ANSI 色も含めて色を 1 つずつ設定します。テーマは [Catppuccin Mocha](https://catppuccin.com/)(既定)、Tokyo Night、Dracula、Nord、Gruvbox Dark、One Dark、Solarized Dark、Solarized Light、Catppuccin Latte です。
 - **一般**(General): 言語(英語か日本語)、Claude Code のセッションを再開するかどうか、現在のバージョン、自動アップデートのスイッチ。
 
 下にある **すべて既定値に戻す**(Reset to defaults)で既定値に戻り、**ファイルを開く**(Open file)で設定ファイルを既定のテキストエディタで開きます。

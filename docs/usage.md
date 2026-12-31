@@ -4,7 +4,7 @@ English | [日本語](usage.ja.md)
 
 cabostty is a macOS terminal for working alongside Claude Code. It groups your shells into workspaces, notices when Claude Code starts in one of them, and brings everything back the next time you open it.
 
-The [README](../README.md) is a short reference. This guide walks through the same features in more detail.
+This guide describes all features, shortcuts and settings. The [README](../README.md) covers installing and uninstalling.
 
 ## Install
 
@@ -144,7 +144,7 @@ Press ⌘, to open the settings in their own window. Changes show in the termina
 The settings have three tabs:
 
 - **Appearance**: font, font size, line height, padding, sidebar width and background transparency (0% is opaque; the file stores it as `background_opacity`). The font list shows the monospaced fonts installed on your Mac.
-- **Colors**: pick one of the themes, or open **Customize colors** to set each color, including the 16 ANSI colors. The themes are Catppuccin Mocha (the default), Tokyo Night, Dracula, Nord, Gruvbox Dark, One Dark, Solarized Dark, Solarized Light and Catppuccin Latte.
+- **Colors**: pick one of the themes, or open **Customize colors** to set each color, including the 16 ANSI colors. The themes are [Catppuccin Mocha](https://catppuccin.com/) (the default), Tokyo Night, Dracula, Nord, Gruvbox Dark, One Dark, Solarized Dark, Solarized Light and Catppuccin Latte.
 - **General**: the language (English or Japanese), whether to resume Claude Code sessions, the current version and the switch for automatic updates.
 
 At the bottom, **Reset to defaults** restores the defaults, and **Open file** opens the configuration file in your default text editor.
