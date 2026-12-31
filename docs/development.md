@@ -77,6 +77,20 @@ To add a clip, write a function like `panes` in `src/app/clips.rs` and add it to
 - To fake `claude` in tests, symlink a system binary instead of copying it. macOS kills copied system binaries.
 - To try the app without touching your saved workspaces, set `HOME` to a temporary directory.
 
+## Names
+
+| | Form | Example |
+|---|---|---|
+| Branch | `feature/#<issue>_<what it does>` | `feature/#18_move-shortcuts` |
+| Commit | `#<issue> <summary>` | `#18 Move the shortcuts to Command` |
+| Pull request title | same as a commit | `#18 Move the shortcuts to Command` |
+
+- The number is that of the issue, the same as in `Closes #<issue>` in the description, and not that of the pull request.
+- Work without an issue has no number. Its branch is `release/<version>`, `cask/<version>` or `chore/<what it does>`.
+- Merge commits, and pull requests from Renovate or forks, are exempt.
+- Do not rename the branch of an open pull request, since that closes it.
+- With `core.commentChar` at its default, Git drops lines that start with `#` when a commit message is edited in an editor. Set it to `;`.
+
 ## Packaging
 
 ```sh
