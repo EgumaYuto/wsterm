@@ -1,7 +1,7 @@
 cask "cabostty" do
   # CI updates these two lines after each release.
-  version "0.2.1"
-  sha256 "34fc42c37bab3f201a97ceb154fde564a91f1f691e607ce4694a8e48e21ab74c"
+  version "0.2.2"
+  sha256 "bb20eaf10e01d95ae02d18aa95e5fbd6ad8f87dfdb76d22c1d8cf7eada1d5f13"
 
   url "https://github.com/cabostty/cabostty/releases/download/v#{version}/cabostty-#{version}-macos-universal.zip"
   name "cabostty"
