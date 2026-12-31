@@ -1,6 +1,7 @@
 name: CI
 
-# macOS runners are scarce, so do not wait for one when nothing in the app changes.
+# macOS runners are scarce, and the tests need macOS. Pull requests from branches of this repository are tested locally
+# instead, so `build` runs only for releases, for pull requests nobody tested locally, and for changes to the build itself.
 # Pull requests always start, because a required check that never starts blocks the merge: `changes` decides for them.
 # Tags always run: GitHub ignores path filters for them.
 on:
@@ -26,26 +27,36 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       pull-requests: read
     outputs:
-      app: ${{ steps.files.outputs.app }}
+      build: ${{ steps.check.outputs.build }}
     steps:
-      - name: Check whether the app changes
-        id: files
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check whether to build
+        id: check
         run: |
-          app=true
+          build=false
+          # The release publishes the package built on main, so build a version that has no tag yet.
+          # Also build the tagged commit itself, for a rerun after tagging.
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq ".[].ref | select(. == \"refs/tags/v$version\")")
+          if [ -n "$tag" ]; then tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha); fi
+          if [ -z "$tag" ] || [ "$tagged" = "$GITHUB_SHA" ]; then build=true; fi
           if [ -n "$PR" ]; then
             files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, .previous_filename // empty')
-            if ! grep -qvE '\.md$|^Casks/' <<< "$files"; then app=false; fi
+            if [ "$UNTESTED" = true ] || grep -qE '^(\.github/workflows/ci\.yml$|scripts/)' <<< "$files"; then build=true; fi
+            if ! grep -qvE '\.md$|^Casks/' <<< "$files"; then build=false; fi
           fi
-          echo "app=$app" | tee -a "$GITHUB_OUTPUT"
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          UNTESTED: ${{ github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'renovate-for-cabostty[bot]' }}
 
   build:
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.build == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     env:
