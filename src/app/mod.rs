@@ -33,11 +33,13 @@ use crate::update::Updater;
 
 const POLL: Duration = Duration::from_millis(700);
 
-/// Directories that hold the files the app reads and writes. Tests use temporary ones.
+/// Files and directories outside the app that it uses. Tests use their own.
 struct Paths {
     /// Holds the configuration, the saved state and the first workspace. None if `HOME` is not set.
     home: Option<PathBuf>,
     claude: Option<PathBuf>,
+    /// Program to run in the terminals. None for the login shell of the user.
+    shell: Option<PathBuf>,
 }
 
 pub struct App {
@@ -46,6 +48,8 @@ pub struct App {
     sessions: HashMap<TermId, Session>,
     views: HashMap<TermId, TermView>,
     next_id: TermId,
+    /// A shell has started since launch. Without one, having no workspaces does not mean that the user closed them.
+    opened: bool,
     tx: mpsc::Sender<(TermId, TermEvent)>,
     rx: mpsc::Receiver<(TermId, TermEvent)>,
     last_poll: Instant,
@@ -64,7 +68,7 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        Self::start(&cc.egui_ctx, Paths { home, claude: process::claude_dir() })
+        Self::start(&cc.egui_ctx, Paths { home, claude: process::claude_dir(), shell: None })
     }
 
     /// Needs no window, so that tests can call it.
@@ -79,6 +83,7 @@ impl App {
             sessions: HashMap::new(),
             views: HashMap::new(),
             next_id: 0,
+            opened: false,
             tx,
             rx,
             last_poll: Instant::now(),
@@ -122,8 +127,10 @@ impl App {
             .map_or(Size { cols: 100, rows: 30, cell_w: 8, cell_h: 16 }, |s| s.size);
         let name = cwd.as_deref().map_or_else(|| "~".into(), process::auto_name);
         let wake = ctx.clone();
-        match Session::spawn(id, cwd.clone(), size, self.tx.clone(), Arc::new(move || wake.request_repaint())) {
+        let shell = self.paths.shell.as_deref();
+        match Session::spawn(id, shell, cwd.clone(), size, self.tx.clone(), Arc::new(move || wake.request_repaint())) {
             Ok(session) => {
+                self.opened = true;
                 self.sessions.insert(id, session);
                 self.views.insert(id, TermView::default());
                 if new_workspace {
@@ -354,7 +361,8 @@ impl App {
                 self.run(ctx, command);
             }
         }
-        if self.model.workspaces.is_empty() && self.error.is_none() {
+        // If no shell could start, stay open to show why until the user dismisses it.
+        if self.model.workspaces.is_empty() && (self.opened || self.error.is_none()) {
             self.save();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -509,7 +517,7 @@ mod tests {
 
         fn start(home: Home) -> Self {
             let ctx = egui::Context::default();
-            let paths = Paths { home: Some(home.0.clone()), claude: Some(home.0.join(".claude")) };
+            let paths = Paths { home: Some(home.0.clone()), claude: Some(home.0.join(".claude")), shell: None };
             let app = App::start(&ctx, paths);
             let mut h = Self { app, ctx, time: 0.0, texts: vec![], crosses: vec![], closing: false, home };
             h.frame(vec![]);
@@ -1146,7 +1154,7 @@ mod tests {
         assert!(saved.contains("first"));
 
         let ctx = egui::Context::default();
-        let paths = Paths { home: Some(first.home.0.clone()), claude: None };
+        let paths = Paths { home: Some(first.home.0.clone()), claude: None, shell: None };
         let mut second = App::start(&ctx, paths);
         assert!(first.app.storage.owned() && !second.storage.owned());
         assert_eq!(second.model.workspaces.iter().map(|w| w.name.as_deref()).collect::<Vec<_>>(), [None]);
@@ -1154,6 +1162,82 @@ mod tests {
         second.save();
         assert_eq!(second.error, None);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+    }
+
+    /// A program that does not exist, so that no shell can start.
+    fn no_shell() -> Option<PathBuf> {
+        Some("/nonexistent/shell".into())
+    }
+
+    #[test]
+    fn the_last_pane_quits_despite_an_error() {
+        for (test, fail) in [("quit-error", false), ("quit-shell-error", true)] {
+            let mut h = Harness::new(test);
+            h.poll();
+            if fail {
+                h.app.paths.shell = no_shell();
+                h.press(CMD, Key::T);
+                assert_eq!(h.ids(), [[1]]);
+            } else {
+                h.app.error = Some("Could not update".into());
+            }
+            assert!(h.app.error.is_some(), "{test}");
+            h.press(CMD, Key::W);
+            h.frame(vec![]);
+            assert!(h.closing, "{test}: the window stays open");
+            let Harness { app, home, .. } = h;
+            drop(app);
+            let mut store = Store::open(&Store::dir_in(&home.0)).unwrap().unwrap();
+            assert_eq!(store.load().unwrap(), State::default(), "{test}: the closed workspace comes back");
+        }
+    }
+
+    #[test]
+    fn keeps_the_state_if_no_shell_can_start() {
+        let mut h = Harness::new("no-shell");
+        h.rename("kept");
+        h.poll();
+        let file = Store::dir_in(&h.home.0).join("state.json");
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(saved.contains("kept"));
+        let Harness { app, home, .. } = h;
+        drop(app);
+
+        let ctx = egui::Context::default();
+        let paths = Paths { home: Some(home.0.clone()), claude: None, shell: no_shell() };
+        let app = App::start(&ctx, paths);
+        let mut h = Harness { app, ctx, time: 0.0, texts: vec![], crosses: vec![], closing: false, home };
+        h.poll();
+        h.poll();
+        assert!(h.app.model.workspaces.is_empty() && !h.closing);
+        let error = h.app.error.clone().unwrap();
+        assert!(h.texts.iter().any(|(text, _)| *text == error), "{error} is not in {:?}", h.texts);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+
+        h.click_text(&error);
+        h.frame(vec![]);
+        assert!(h.closing, "nothing is left to show");
+        eframe::App::on_exit(&mut h.app);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+    }
+
+    #[test]
+    fn a_font_error_stays_until_the_font_exists() {
+        let mut h = Harness::new("font-error");
+        h.home.configure("[font]\nfamily = \"No Such Font\"");
+        h.poll();
+        let error = Some(t!("error.font", family = "No Such Font"));
+        assert_eq!(h.app.config.error, error);
+        let pos = h.drag_font_size();
+        h.release(pos);
+        assert!(h.app.config.style.font.size > 13.0);
+        assert_eq!(h.app.config.error, error, "changing the size does not fix the font");
+        h.poll();
+        assert_eq!(h.app.config.error, error);
+
+        h.home.configure("[font]\nfamily = \"Menlo\"");
+        h.poll();
+        assert_eq!(h.app.config.error, None);
     }
 
     #[test]

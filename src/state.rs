@@ -78,6 +78,8 @@ pub fn import_from_wsterm(home: &Path) -> io::Result<()> {
 pub struct Store {
     dir: PathBuf,
     saved: Option<State>,
+    /// The file could not be read and is still there. Never overwrite it, since it may hold the user's workspaces.
+    unreadable: bool,
     lock: File,
 }
 
@@ -91,7 +93,7 @@ impl Store {
         fs::create_dir_all(dir)?;
         let lock = File::create(dir.join("lock"))?;
         match lock.try_lock() {
-            Ok(()) => Ok(Some(Self { dir: dir.to_owned(), saved: None, lock })),
+            Ok(()) => Ok(Some(Self { dir: dir.to_owned(), saved: None, unreadable: false, lock })),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(e)) => Err(e),
         }
@@ -102,20 +104,25 @@ impl Store {
     }
 
     /// Moves a broken file to state.json.broken so that it is not lost to an overwrite.
-    pub fn load(&self) -> io::Result<State> {
+    /// If the file cannot be read or moved, `save` leaves it alone.
+    pub fn load(&mut self) -> io::Result<State> {
         let bytes = match fs::read(self.path()) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(State::default()),
-            other => other?,
+            Err(e) => {
+                self.unreadable = true;
+                return Err(e);
+            }
+            Ok(bytes) => bytes,
         };
         serde_json::from_slice(&bytes).map_err(|e| {
-            let _ = fs::rename(self.path(), self.dir.join("state.json.broken"));
+            self.unreadable = fs::rename(self.path(), self.dir.join("state.json.broken")).is_err();
             e.into()
         })
     }
 
     /// Writes only when something changed. Writes to a temporary file and renames it, so a crash cannot corrupt it.
     pub fn save(&mut self, state: State) -> io::Result<()> {
-        if self.saved.as_ref() == Some(&state) {
+        if self.unreadable || self.saved.as_ref() == Some(&state) {
             return Ok(());
         }
         let tmp = self.dir.join("state.json.tmp");
@@ -138,6 +145,7 @@ impl Drop for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("cabostty-state-{name}-{}", std::process::id()));
@@ -180,11 +188,38 @@ mod tests {
     #[test]
     fn broken_file_is_kept() {
         let dir = temp("broken");
-        let store = Store::open(&dir).unwrap().unwrap();
+        let mut store = Store::open(&dir).unwrap().unwrap();
         fs::write(dir.join("state.json"), "{oops").unwrap();
         assert!(store.load().is_err());
         assert_eq!(fs::read_to_string(dir.join("state.json.broken")).unwrap(), "{oops");
         assert_eq!(store.load().unwrap(), State::default());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_overwritten() {
+        let dir = temp("unreadable");
+        let mut store = Store::open(&dir).unwrap().unwrap();
+        let file = dir.join("state.json");
+        fs::write(&file, "{}").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(store.load().unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        store.save(State { zoom: 1.0, ..State::default() }).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_broken_file_that_cannot_be_moved_is_not_overwritten() {
+        let dir = temp("unmovable");
+        let mut store = Store::open(&dir).unwrap().unwrap();
+        fs::write(dir.join("state.json"), "{oops").unwrap();
+        // A file cannot replace a directory.
+        fs::create_dir(dir.join("state.json.broken")).unwrap();
+        assert!(store.load().is_err());
+        store.save(State::default()).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("state.json")).unwrap(), "{oops");
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -133,7 +133,7 @@ The shells themselves start fresh. Screen contents and scrollback are not kept.
 
 To resume a session, cabostty types `claude --resume` with the session's ID into the new shell. Options you had passed to `claude`, such as `--model`, are not repeated. A session without any messages starts as a new one, and a session whose directory no longer exists is not resumed. To start with plain shells instead, uncheck **Resume sessions at launch** in the settings, or set `resume = false` under `[claude]`.
 
-State is saved about every 0.7 seconds while cabostty runs, and when it quits, to `~/Library/Application Support/cabostty/state.json`. If that file cannot be read, cabostty shows an error, starts with a new workspace and keeps the broken file as `state.json.broken`.
+State is saved about every 0.7 seconds while cabostty runs, and when it quits, to `~/Library/Application Support/cabostty/state.json`. If that file is broken, cabostty shows an error, starts with a new workspace and keeps the file as `state.json.broken`. If it cannot be read at all, for example because of its permissions, cabostty leaves it as it is and saves nothing until the next launch.
 
 You can run several copies of cabostty at once, but only the first one restores and saves workspaces, and only that one updates itself. The others start with a single workspace and forget their windows when they quit.
 
@@ -209,7 +209,7 @@ To turn automatic updates off, uncheck the switch in the **General** tab, or set
 | "move cabostty.app to the Applications folder" | Move `cabostty.app` out of the Downloads folder, for example to Applications, and open it again |
 | An error about the configuration file | Fix the mistake it describes in `~/.config/cabostty/config.toml` and save |
 | "Font not found" | Check the font family name, or pick a font in the settings |
-| Workspaces were not restored | Another copy of cabostty may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken` |
+| Workspaces were not restored | Another copy of cabostty may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken`. If the error says that it could not be read, fix its permissions and restart cabostty |
 | A Claude Code session was not resumed | Run `claude --resume` in the pane and pick it from the list. Sessions that ran in cabostty 0.1.5 or earlier were not recorded |
 | A Claude Code pane does not show as an agent | cabostty looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized |
 

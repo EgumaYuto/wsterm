@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
@@ -76,8 +76,10 @@ pub struct Session {
 }
 
 impl Session {
+    /// Runs the login shell of the user if `shell` is None.
     pub fn spawn(
         id: TermId,
+        shell: Option<&Path>,
         cwd: Option<PathBuf>,
         size: Size,
         events: mpsc::Sender<(TermId, Event)>,
@@ -85,6 +87,7 @@ impl Session {
     ) -> io::Result<Self> {
         let proxy = Proxy { id, events, pty: Arc::default(), wake };
         let options = tty::Options {
+            shell: shell.map(|path| tty::Shell::new(path.to_string_lossy().into_owned(), vec![])),
             working_directory: cwd,
             env: HashMap::from([
                 ("TERM".into(), "xterm-256color".into()),
@@ -158,7 +161,7 @@ mod tests {
 
         let (tx, _rx) = mpsc::channel();
         let size = Size { cols: 80, rows: 24, cell_w: 8, cell_h: 16 };
-        let s = Session::spawn(1, Some(dir.clone()), size, tx, Arc::new(|| {})).unwrap();
+        let s = Session::spawn(1, None, Some(dir.clone()), size, tx, Arc::new(|| {})).unwrap();
 
         let claude = || s.foreground_pid().and_then(process::argv).is_some_and(|a| process::is_claude(&a));
         let screen = || {

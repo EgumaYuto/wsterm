@@ -66,9 +66,12 @@ impl Config {
         self.text = Some(text);
     }
 
+    /// Keeps the current error unless it loads the fonts, because only that shows whether the font exists.
     fn apply(&mut self, ctx: &egui::Context, style: Style, load_fonts: bool) {
         i18n::set(style.general.language);
-        self.error = if load_fonts { fonts::install_fonts(ctx, &style.font.family).err() } else { None };
+        if load_fonts {
+            self.error = fonts::install_fonts(ctx, &style.font.family).err();
+        }
         let (theme, visuals) = theme::visuals(&style.colors);
         ctx.set_theme(theme);
         ctx.set_visuals_of(theme, visuals);

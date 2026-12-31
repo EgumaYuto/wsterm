@@ -99,7 +99,7 @@ impl App {
 
     pub(super) fn save(&mut self) {
         // Keep the previous state if we are empty only because no shell could start.
-        if self.model.workspaces.is_empty() && self.error.is_some() {
+        if self.model.workspaces.is_empty() && !self.opened {
             return;
         }
         if let Err(e) = self.storage.save(State::capture(&self.model, self.zoom)) {
