@@ -94,6 +94,8 @@ The status comes from the files Claude Code keeps in `~/.claude/sessions`. It is
 
 Click an agent to jump to it. cabostty recognizes the native `claude` binary and the npm version run through `node` or `bun`. It adds no hooks and changes no Claude Code settings.
 
+![Three agents are listed with their status. One changes from working to needing an answer, a click on it shows its question, and it works again once answered. Another one then becomes idle.](media/agents.en.webp)
+
 Claude Code that runs outside cabostty is listed below that, under "Other agents" with their number. Each entry shows the session's name, or its repository or directory if it has none, then the status and where it runs. The icon has the color of the status, and its shape tells the two kinds apart:
 
 - **Background** (two stacked sheets): started with `claude --bg`, for example.
@@ -102,6 +104,8 @@ Claude Code that runs outside cabostty is listed below that, under "Other agents
 Click the heading to collapse the list or show it again. The heading is hidden when there is nothing to list.
 
 Click a background session to open it. cabostty opens a new tab in the session's directory and types `claude attach` with the session's ID into the shell. While a pane shows a background session, through a click, `claude attach` or `claude agents`, the session appears under "Agents" with its name and status instead of here. Closing the pane leaves the session running, and it is listed here again. Sessions in another terminal cannot be opened, because cabostty cannot take over their screen.
+
+![Two agents are listed under “Other agents”: one in the background and one in another terminal. The background one needs an answer. A click opens it in a new tab with claude attach, and it moves to “Agents”.](media/other-agents.en.webp)
 
 To find all this, cabostty reads the arguments, working directory, terminal and start time of processes, and the files in `~/.claude/sessions` (or in `sessions` under `CLAUDE_CONFIG_DIR`). It uses the IDs, name, directory, kind, status and start time of each session, and only reads these files.
 

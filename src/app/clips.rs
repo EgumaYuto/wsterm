@@ -16,9 +16,10 @@ use egui_kittest::TestRenderer;
 use egui_kittest::wgpu::WgpuTestRenderer;
 use egui_system_font_provider::SystemFontProvider;
 
-use super::tests::{CMD, Home, key_event, text_in};
+use super::tests::{CMD, Home, Outside, key_event, text_in};
 use super::{App, POLL, Paths};
 use crate::i18n::{Language, t};
+use crate::model::Status;
 use crate::ui::settings;
 
 /// Width of the sidebar and height of the title bar in points.
@@ -31,6 +32,19 @@ const FRAME: u32 = 40;
 /// How long the pressed keys stay visible, in seconds.
 const KEYS_SHOWN: f64 = 0.9;
 const PROMPT: &str = "❯";
+/// Stands in for Claude Code, whatever its arguments: shows the text in `~/screens/<pid>` whenever that changes.
+/// Starts no other program, so that it stays in the foreground.
+const FAKE_CLAUDE: &str = r"emulate -R zsh
+zmodload zsh/mapfile zsh/zselect
+while true; do
+    text=$mapfile[$HOME/screens/$$]
+    if [[ $text != $shown ]]; then
+        print -rn -- $'\e[H\e[2J\e[3J'$text
+        shown=$text
+    fi
+    zselect -t 2
+done
+";
 
 /// What a clip shows, and its size in points. Small, so that the text is readable at the width of a GitHub page.
 #[derive(Clone, Copy)]
@@ -43,8 +57,10 @@ enum View {
 type Script = fn(&mut Clip, Language);
 
 /// Name, view and script of each clip.
-const CLIPS: [(&str, View, Script); 5] = [
+const CLIPS: [(&str, View, Script); 7] = [
     ("panes", View::Window(vec2(760.0, 420.0)), panes),
+    ("agents", View::Window(vec2(600.0, 350.0)), agents),
+    ("other-agents", View::Window(vec2(600.0, 300.0)), other_agents),
     ("select", View::Terminal(vec2(560.0, 260.0)), select),
     ("link", View::Terminal(vec2(560.0, 300.0)), link),
     ("font-size", View::Terminal(vec2(560.0, 300.0)), font_size),
@@ -97,6 +113,118 @@ fn panes(clip: &mut Clip, language: Language) {
     clip.pause(0.4);
     clip.click(pos2(640.0, 230.0));
     clip.pause(1.4);
+}
+
+/// Shows three agents at work. One needs an answer and gets it after a click, and another one finishes.
+fn agents(clip: &mut Clip, language: Language) {
+    let [search, search_done, tests, question, answered, guide] = match language {
+        Language::En => [
+            "> Add a search box to the list\n\n● I'll add it above the list.\n  Writing src/search.js…\n",
+            "> Add a search box to the list\n\n● Done. Type in the box to filter the list.\n\n❯ ",
+            "> Speed up the tests\n\n● Looking for the slow ones…\n",
+            "> Speed up the tests\n\n● Two tests check the same thing.\n\n  \x1b[1mDelete one of them?\x1b[0m\n  1. Yes\n  2. No\n\n❯ ",
+            "> Speed up the tests\n\n● Two tests check the same thing.\n  Deleting one of them…\n",
+            "> Check the spelling\n\n● Done. Everything is correct.\n\n❯ ",
+        ],
+        Language::Ja => [
+            "> 一覧に検索欄を付けて\n\n● 一覧の上に付けます。\n  src/search.js を書いています…\n",
+            "> 一覧に検索欄を付けて\n\n● できました。入力すると一覧を絞り込めます。\n\n❯ ",
+            "> テストを速くして\n\n● 遅いテストを探しています…\n",
+            "> テストを速くして\n\n● 同じことを確かめるテストが 2 つあります。\n\n  \x1b[1m片方を消しますか?\x1b[0m\n  1. はい\n  2. いいえ\n\n❯ ",
+            "> テストを速くして\n\n● 同じことを確かめるテストが 2 つあります。\n  片方を消しています…\n",
+            "> 誤字を確認して\n\n● 確認しました。誤字はありません。\n\n❯ ",
+        ],
+    };
+    clip.fake_claude();
+    let [app, api, _] =
+        [("my-app", "busy", search), ("api", "busy", tests), ("docs", "idle", guide)].map(|(dir, status, screen)| {
+            if dir != "my-app" {
+                clip.run(vec![key_event(CMD, Key::T)]);
+                clip.settle("the shell starts", |app| active_text(app).contains(PROMPT));
+            }
+            std::fs::create_dir_all(clip.home.0.join(dir)).unwrap();
+            clip.prepare(&format!("cd ~/{dir} && claude"), |app| app.model.active_pane().unwrap().agent);
+            let pid = clip.foreground();
+            clip.set_agent(pid, status, screen);
+            pid
+        });
+    clip.run(vec![key_event(CMD, Key::Num1)]);
+    clip.settle("the first tab shows", |app| app.model.active == 0);
+    assert_eq!(clip.statuses(), [Status::Working, Status::Working, Status::Idle]);
+
+    clip.pause(1.4);
+    clip.set_agent(api, "waiting", question);
+    assert_eq!(clip.statuses(), [Status::Working, Status::Waiting, Status::Idle]);
+    clip.pause(1.3);
+    // The last one is in the list of agents.
+    let row = clip.find("api").center();
+    clip.click(row);
+    assert_eq!(clip.app.model.active, 1);
+    clip.glide(clip.crop.min + clip.crop.size() * vec2(0.55, 0.62));
+    clip.pause(1.0);
+    clip.type_answer();
+    clip.set_agent(api, "busy", answered);
+    clip.pause(1.3);
+    clip.set_agent(app, "idle", search_done);
+    assert_eq!(clip.statuses(), [Status::Idle, Status::Working, Status::Idle]);
+    clip.pause(1.8);
+}
+
+/// Shows two agents that run outside cabostty, and opens the one in the background.
+fn other_agents(clip: &mut Clip, language: Language) {
+    let (background, terminal, [question, answered]) = match language {
+        Language::En => (
+            "Fix the login",
+            "Update the guide",
+            [
+                "> Fix the login\n\n● The session ends too early.\n\n  \x1b[1mKeep it for a day?\x1b[0m\n  1. Yes\n  2. No\n\n❯ ",
+                "> Fix the login\n\n● The session ends too early.\n  Changing it to a day…\n",
+            ],
+        ),
+        Language::Ja => (
+            "ログインを直す",
+            "ガイドを更新",
+            [
+                "> ログインを直して\n\n● セッションが早く切れています。\n\n  \x1b[1m1 日に延ばしますか?\x1b[0m\n  1. はい\n  2. いいえ\n\n❯ ",
+                "> ログインを直して\n\n● セッションが早く切れています。\n  1 日に延ばしています…\n",
+            ],
+        ),
+    };
+    clip.fake_claude();
+    clip.project(&[("README.md", ""), ("package.json", ""), ("src/index.js", "")]);
+    clip.prepare("ls", |app| active_text(app).contains("package.json"));
+    let api = clip.home.0.join("api");
+    std::fs::create_dir_all(&api).unwrap();
+    // The time of the start sets the order.
+    let session = |status: &str| {
+        let cwd = api.display();
+        format!(
+            r#""jobId":"5c128f21","name":"{background}","kind":"bg","status":"{status}","cwd":"{cwd}","startedAt":99999999999998"#
+        )
+    };
+    let agent = Outside::start(&clip.home, &session("busy"));
+    let other = format!(r#""name":"{terminal}","kind":"interactive","status":"idle","startedAt":99999999999999"#);
+    let _other = Outside::start(&clip.home, &other);
+    clip.settle("both are listed", |app| app.model.others.len() == 2);
+
+    clip.pause(1.4);
+    clip.home.write_session(agent.pid(), &session("waiting"));
+    clip.settle("it needs an answer", |app| app.model.others[0].status == Some(Status::Waiting));
+    clip.pause(1.3);
+    let row = clip.find(background).center();
+    clip.click(row);
+    clip.settle("it is attached", |app| app.model.active_pane().unwrap().agent);
+    assert_eq!((clip.app.model.tabs.len(), clip.app.model.others.len()), (2, 1));
+    clip.glide(clip.crop.min + clip.crop.size() * vec2(0.55, 0.62));
+    clip.pause(0.8);
+    let pid = clip.foreground();
+    clip.show_screen(pid, question);
+    clip.pause(1.5);
+    clip.type_answer();
+    clip.home.write_session(agent.pid(), &session("busy"));
+    clip.show_screen(pid, answered);
+    assert_eq!(clip.statuses(), [Status::Working]);
+    clip.pause(1.8);
 }
 
 /// Selects by dragging, with a double-click and with a triple-click, then copies the line and pastes it.
@@ -293,7 +421,7 @@ impl Clip {
         ));
         let shell = home.0.join("shell");
         let script = format!(
-            "#!/bin/sh\nexec /usr/bin/env -i HOME='{}' PATH=/usr/bin:/bin TERM=\"$TERM\" LANG=en_US.UTF-8 CLICOLOR=1 \\\n\
+            "#!/bin/sh\nexec /usr/bin/env -i HOME='{0}' PATH='{0}/bin':/usr/bin:/bin TERM=\"$TERM\" LANG=en_US.UTF-8 CLICOLOR=1 \\\n\
              PS1='%F{{blue}}%1~%f %F{{green}}{PROMPT}%f ' /bin/zsh -f\n",
             home.0.display()
         );
@@ -306,7 +434,7 @@ impl Clip {
         ctx.add_font_provider(Arc::new(fonts));
         let settings = Rc::default();
         show_settings_in(&ctx, &settings, crop);
-        let paths = Paths { home: Some(home.0.clone()), claude: None, shell: Some(shell) };
+        let paths = Paths { home: Some(home.0.clone()), claude: Some(home.0.join(".claude")), shell: Some(shell) };
         let app = App::start(&ctx, paths);
         let mut clip = Self {
             app,
@@ -469,6 +597,58 @@ impl Clip {
     fn prepare(&mut self, command: &str, done: impl Fn(&App) -> bool) {
         self.run(vec![Event::Text(command.into()), key_event(Modifiers::NONE, Key::Enter)]);
         self.settle(command, done);
+    }
+
+    /// Puts a stand-in for `claude` first in the `PATH` of the shells. The real one is not in it.
+    fn fake_claude(&self) {
+        for dir in ["bin", "screens"] {
+            std::fs::create_dir_all(self.home.0.join(dir)).unwrap();
+        }
+        // Symlink instead of copying: macOS kills copied system binaries. Unlike with a script, the process is
+        // called `claude`. It runs this file first, and the shells in the panes ignore it.
+        std::os::unix::fs::symlink("/bin/zsh", self.home.0.join("bin/claude")).unwrap();
+        std::fs::write(self.home.0.join(".zshenv"), FAKE_CLAUDE).unwrap();
+    }
+
+    /// Process in the foreground of the active pane.
+    fn foreground(&self) -> i32 {
+        self.app.sessions[&self.app.model.active_term().unwrap()].foreground_pid().unwrap()
+    }
+
+    /// What the agents in the panes are doing.
+    fn statuses(&self) -> Vec<Status> {
+        self.app.model.agents().map(|(_, pane)| pane.status.unwrap()).collect()
+    }
+
+    /// Lets the stand-in with this `pid` show `text`, without recording.
+    fn show_screen(&mut self, pid: i32, text: &str) {
+        // In one step, so that the stand-in never reads half of it.
+        let file = self.home.0.join(format!("screens/{pid}"));
+        std::fs::write(file.with_extension("new"), text).unwrap();
+        std::fs::rename(file.with_extension("new"), file).unwrap();
+        let first = text.lines().next().unwrap().replace(' ', "");
+        let last = text.lines().rfind(|line| line.chars().any(char::is_alphanumeric)).unwrap().replace(' ', "");
+        self.settle(text, |app| {
+            app.sessions.values().any(|session| {
+                // Wide characters are followed by an empty cell.
+                let shown = text_in(session).replace(' ', "");
+                shown.contains(&first) && shown.contains(&last)
+            })
+        });
+    }
+
+    /// Changes the status and the text of a stand-in in a pane, without recording.
+    fn set_agent(&mut self, pid: i32, status: &str, text: &str) {
+        let id = format!("{pid:08x}-0000-4000-8000-000000000000");
+        self.home.write_session(pid, &format!(r#""sessionId":"{id}","kind":"interactive","status":"{status}""#));
+        self.show_screen(pid, text);
+    }
+
+    /// Types the answer to the question in the active pane.
+    fn type_answer(&mut self) {
+        self.run(vec![Event::Text("1".into())]);
+        self.settle("the answer is typed", |app| active_text(app).contains(&format!("{PROMPT} 1")));
+        self.pause(0.6);
     }
 
     /// Where the app last drew this text. The terminal draws each word on its own.
