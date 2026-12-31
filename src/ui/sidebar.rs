@@ -1,7 +1,9 @@
 //! The sidebar: sections with their tabs, and the agents running in them.
 
 use eframe::egui::text::{CCursor, CCursorRange};
-use eframe::egui::{self, Color32, Key, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
+use eframe::egui::{
+    self, Color32, DragAndDrop, Key, Painter, PointerButton, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2,
+};
 
 use crate::app::command::{Command, Destination, Target};
 use crate::i18n::t;
@@ -10,6 +12,12 @@ use crate::style::Colors;
 
 /// How far a level of the tree is moved to the right. Lines up with the folder of the section above.
 const INDENT: f32 = 14.0;
+
+/// Near the ends of the list, dragging scrolls it. The height of that area, and of the empty space that shows
+/// at the end of a long list to drop things on.
+const DRAG_EDGE: f32 = 22.0;
+/// Points per second.
+const DRAG_SCROLL_SPEED: f32 = 400.0;
 
 /// A name being typed in the sidebar.
 pub struct Rename {
@@ -28,12 +36,29 @@ impl Rename {
     }
 }
 
+/// Where a section or tab is in the list. Includes the agents below a tab.
+struct Row {
+    target: Target,
+    depth: usize,
+    rect: Rect,
+}
+
+/// Shows where the dragged item will go.
+enum Hint {
+    /// Between two rows: the left end of the line.
+    Line(Pos2),
+    /// Inside the section with this row.
+    Into(Rect),
+}
+
 /// Draws the sidebar. Changes only the name being typed; everything else is up to the commands it returns.
 pub struct Sidebar<'a> {
     model: &'a Model,
     colors: &'a Colors,
     close_armed: Option<Target>,
     rename: &'a mut Option<Rename>,
+    /// The section or tab being dragged. egui keeps it until the button is released or Escape is pressed.
+    dragged: Option<Target>,
     commands: Vec<Command>,
 }
 
@@ -44,10 +69,20 @@ impl<'a> Sidebar<'a> {
         close_armed: Option<Target>,
         rename: &'a mut Option<Rename>,
     ) -> Self {
-        Self { model, colors, close_armed, rename, commands: Vec::new() }
+        Self { model, colors, close_armed, rename, dragged: None, commands: Vec::new() }
     }
 
     pub fn show(mut self, ui: &mut Ui) -> Vec<Command> {
+        self.dragged = DragAndDrop::payload::<Target>(ui.ctx()).map(|target| *target);
+        let gone = match self.dragged {
+            Some(Target::Section(id)) => self.model.section(id).is_none(),
+            Some(Target::Tab(id)) => self.model.tab(id).is_none(),
+            Some(Target::Pane(_)) | None => false,
+        };
+        if gone {
+            DragAndDrop::clear_payload(ui.ctx());
+            self.dragged = None;
+        }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new(t!("sidebar.tabs")).color(self.colors.muted).small());
@@ -74,26 +109,165 @@ impl<'a> Sidebar<'a> {
             let delay = ui.options(|o| o.input_options.max_double_click_delay);
             f64::from(ui.input(|i| i.pointer.time_since_last_click())) < delay
         });
+        let view = ui.available_rect_before_wrap();
         let list = egui::ScrollArea::vertical().show(ui, |ui| {
             ui.set_min_height(height.unwrap_or_default());
             // Deep levels share an indent, so that names keep some room.
             let limit = ui.available_width() / 2.0;
+            let mut rows = Vec::new();
             for (depth, item) in self.model.visible_tree() {
                 let mut area = ui.available_rect_before_wrap();
                 area.min.x += (depth as f32 * INDENT).min(limit);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| match item {
-                    Item::Section(section) => self.section(ui, section),
-                    Item::Tab(i, tab) => {
-                        self.tab(ui, i, tab);
-                        self.tab_agents(ui, tab);
+                let target = match item {
+                    Item::Section(section) => Target::Section(section.id),
+                    Item::Tab(_, tab) => Target::Tab(tab.id),
+                };
+                let scope = ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                    if self.dragged == Some(target) {
+                        ui.set_opacity(0.5);
+                    }
+                    match item {
+                        Item::Section(section) => self.section(ui, section),
+                        Item::Tab(i, tab) => {
+                            self.tab(ui, i, tab);
+                            self.tab_agents(ui, tab);
+                        }
                     }
                 });
+                rows.push(Row { target, depth, rect: scope.response.rect });
             }
             self.agents(ui);
             self.others(ui);
+            self.drag(ui, view, &rows);
         });
         ui.data_mut(|d| d.insert_temp(height_id, list.content_size.y));
         self.commands
+    }
+
+    /// Shows where the dragged item will go, and moves it there when the button is released.
+    fn drag(&mut self, ui: &mut Ui, view: Rect, rows: &[Row]) {
+        let Some(dragged) = self.dragged else { return };
+        // Leave some empty space to drop on, even if the list is longer than the window.
+        if ui.min_rect().height() + DRAG_EDGE > view.height() {
+            ui.add_space(DRAG_EDGE);
+        }
+        let Some(pos) = ui.input(|i| i.pointer.latest_pos()).filter(|&pos| view.contains(pos)) else { return };
+        self.scroll_at_edge(ui, view, pos.y);
+        let gap = ui.spacing().item_spacing.y / 2.0;
+        let Some((command, hint)) = self.drop_at(dragged, rows, pos.y, gap) else { return };
+        if ui.input(|i| i.pointer.primary_released()) {
+            self.commands.push(command);
+            return;
+        }
+        let stroke = Stroke::new(2.0, self.colors.accent);
+        match hint {
+            Hint::Line(left) => {
+                ui.painter().line_segment([left, pos2(ui.max_rect().right(), left.y)], stroke);
+            }
+            Hint::Into(rect) => {
+                ui.painter().rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Inside);
+            }
+        }
+    }
+
+    /// Scrolls a long list while something is dragged near its top or bottom.
+    fn scroll_at_edge(&self, ui: &Ui, view: Rect, y: f32) {
+        if ui.min_rect().height() <= view.height() {
+            return;
+        }
+        let direction = if y < view.top() + DRAG_EDGE {
+            1.0
+        } else if y > view.bottom() - DRAG_EDGE {
+            -1.0
+        } else {
+            return;
+        };
+        let step = direction * DRAG_SCROLL_SPEED * ui.input(|i| i.stable_dt).min(0.1);
+        ui.scroll_with_delta_animation(vec2(0.0, step), egui::style::ScrollAnimation::none());
+        ui.ctx().request_repaint();
+    }
+
+    /// What dropping at this height does. None if the item cannot go there. `gap` is half the space between rows.
+    fn drop_at(&self, dragged: Target, rows: &[Row], y: f32, gap: f32) -> Option<(Command, Hint)> {
+        let above = |row: &Row| Hint::Line(row.rect.left_top() - vec2(0.0, gap));
+        let below = |row: &Row| Hint::Line(row.rect.left_bottom() + vec2(0.0, gap));
+        let over = rows.iter().position(|row| y < row.rect.bottom() + gap);
+        let row = over.map(|i| &rows[i]);
+        // The first row is never inside a section.
+        let end = Hint::Line(pos2(rows.first()?.rect.left(), rows.last()?.rect.bottom() + gap));
+        match dragged {
+            Target::Tab(id) => {
+                let (section, before, hint) = match row {
+                    None => (None, None, end),
+                    Some(row) => match row.target {
+                        Target::Section(section) => (Some(section), None, Hint::Into(row.rect)),
+                        Target::Tab(other) if other != id => {
+                            let section = self.model.tab(other)?.section;
+                            if y < row.rect.center().y {
+                                (section, Some(other), above(row))
+                            } else {
+                                (section, self.model.tab_after(other), below(row))
+                            }
+                        }
+                        Target::Tab(_) | Target::Pane(_) => return None,
+                    },
+                };
+                Some((Command::MoveTab(id, section, before), hint))
+            }
+            Target::Section(id) => {
+                let (parent, before, hint) = match row {
+                    None => {
+                        // Sections come before the tabs.
+                        let tab = rows.iter().find(|row| row.depth == 0 && matches!(row.target, Target::Tab(_)));
+                        (None, None, tab.map_or(end, above))
+                    }
+                    Some(row) => {
+                        let Target::Section(other) = row.target else { return None };
+                        if self.model.is_within(Some(other), id) {
+                            return None;
+                        }
+                        let parent = self.model.section(other)?.parent;
+                        let edge = row.rect.height() / 4.0;
+                        let inside = over.and_then(|i| rows.get(i + 1)).filter(|next| next.depth > row.depth);
+                        if y < row.rect.top() + edge {
+                            (parent, Some(other), above(row))
+                        } else if y < row.rect.bottom() - edge {
+                            (Some(other), None, Hint::Into(row.rect))
+                        } else {
+                            match inside {
+                                None => (parent, self.model.section_after(other), below(row)),
+                                Some(next @ &Row { target: Target::Section(first), .. }) => {
+                                    (Some(other), Some(first), above(next))
+                                }
+                                Some(_) => (Some(other), None, Hint::Into(row.rect)),
+                            }
+                        }
+                    }
+                };
+                Some((Command::MoveSection(id, parent, before), hint))
+            }
+            Target::Pane(_) => None,
+        }
+    }
+
+    /// The row of a section or tab, which can be dragged.
+    fn draggable_row(
+        &self,
+        ui: &mut Ui,
+        target: Target,
+        active: bool,
+        mark: Option<(Mark, Color32)>,
+        name: RichText,
+    ) -> egui::Response {
+        // Not an automatic ID, because that would pass to another row when one above disappears.
+        let id = egui::Id::unique(("sidebar row", target));
+        let r = row(ui, Some(id), active, mark, name, None, Sense::click_and_drag());
+        // Only at the start, so that Escape ends it although the button is still down.
+        if r.drag_started_by(PointerButton::Primary) {
+            DragAndDrop::set_payload(ui.ctx(), target);
+            ui.ctx().request_repaint();
+        }
+        r
     }
 
     fn section(&mut self, ui: &mut Ui, section: &Section) {
@@ -105,8 +279,8 @@ impl<'a> Sidebar<'a> {
         let mark = Some((Mark::Section { collapsed }, self.colors.muted));
         // Stands in for the row of the active tab. Only the outermost collapsed section shows.
         let active = collapsed && self.model.holds_active(section.id);
-        let r = row(ui, active, mark, RichText::new(&section.name), None, Sense::click());
-        if ui.rect_contains_pointer(r.rect) {
+        let r = self.draggable_row(ui, target, active, mark, RichText::new(&section.name));
+        if self.dragged.is_none() && ui.rect_contains_pointer(r.rect) {
             let foreground = self.colors.foreground;
             let color = |r: &egui::Response| if r.hovered() { foreground } else { self.colors.muted };
             let button = self.row_button(ui, r.rect, 1, ("new tab", target));
@@ -142,7 +316,7 @@ impl<'a> Sidebar<'a> {
             return;
         }
         let name = RichText::new(tab.label()).strong();
-        let r = row(ui, index == self.model.active, None, name, None, Sense::click());
+        let r = self.draggable_row(ui, target, index == self.model.active, None, name);
         let close = self.close_button(ui, r.rect, target);
         let r = r.on_hover_text(t!("sidebar.rename_tab"));
         if close {
@@ -166,7 +340,7 @@ impl<'a> Sidebar<'a> {
             let name = RichText::new(text).small().color(self.colors.muted);
             let r = ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                row(ui, false, Some((Mark::Dot, dot)), name, None, Sense::click())
+                row(ui, None, false, Some((Mark::Dot, dot)), name, None, Sense::click())
             });
             if r.inner.clicked() {
                 self.commands.push(Command::Focus(pane.id));
@@ -193,7 +367,7 @@ impl<'a> Sidebar<'a> {
             let detail = [status, &pane.title].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
             let name = RichText::new(pane.own_name().unwrap_or(tab.label()));
             let (mark, detail) = (Some((Mark::Dot, dot)), Some((detail.as_str(), self.colors.muted)));
-            let r = row(ui, active == Some(pane.id), mark, name, detail, Sense::click())
+            let r = row(ui, None, active == Some(pane.id), mark, name, detail, Sense::click())
                 .on_hover_text(t!("sidebar.rename_agent"));
             if r.clicked() {
                 self.commands.push(Command::Focus(pane.id));
@@ -228,7 +402,7 @@ impl<'a> Sidebar<'a> {
             let detail = [status, place].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
             let detail = Some((detail.as_str(), self.colors.muted));
             let sense = if agent.job.is_some() { Sense::click() } else { Sense::hover() };
-            let r = row(ui, false, Some((mark, color)), RichText::new(&agent.label), detail, sense);
+            let r = row(ui, None, false, Some((mark, color)), RichText::new(&agent.label), detail, sense);
             // A new tab moves this list, so the second click of a double click can hit another agent.
             let again = r.double_clicked() || r.triple_clicked();
             if let Some(job) = agent.job.as_ref().filter(|_| r.clicked() && !again) {
@@ -268,7 +442,7 @@ impl<'a> Sidebar<'a> {
     /// and the second click of a double click must not close it.
     fn close_button(&self, ui: &mut Ui, row: egui::Rect, target: Target) -> bool {
         let armed = self.close_armed == Some(target);
-        if !armed && !ui.rect_contains_pointer(row) {
+        if !armed && (self.dragged.is_some() || !ui.rect_contains_pointer(row)) {
             return false;
         }
         let colors = self.colors;
@@ -301,9 +475,10 @@ impl<'a> Sidebar<'a> {
 
     /// The background of a button over a row. `slot` counts from the right end.
     fn row_button(&self, ui: &Ui, row: Rect, slot: u8, id: impl egui::AsIdSalt) -> egui::Response {
+        // Senses drags too, so that they do not move the row.
         let center = row.right_center() - vec2(12.0 + 18.0 * f32::from(slot), 0.0);
         let rect = Rect::from_center_size(center, egui::Vec2::splat(16.0));
-        let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
+        let response = ui.interact(rect, ui.scope_id().with(id), Sense::click_and_drag());
         let colors = self.colors;
         // Cover the end of a long name.
         ui.painter().rect_filled(rect.expand(1.0), 4.0, colors.sidebar.lerp_to_gamma(colors.foreground, 0.12));
@@ -407,9 +582,10 @@ fn collapsible_heading(ui: &mut Ui, text: &str, collapsed: bool, colors: &Colors
 }
 
 /// One sidebar row, with a colored mark before the name if given. Long text is truncated.
-/// It lights up under the pointer only if it senses clicks.
+/// It lights up under the pointer only if it senses clicks. Without an ID, it gets one from its position.
 fn row(
     ui: &mut Ui,
+    id: Option<egui::Id>,
     active: bool,
     mark: Option<(Mark, Color32)>,
     name: RichText,
@@ -418,7 +594,8 @@ fn row(
 ) -> egui::Response {
     let detail = detail.filter(|(d, _)| !d.is_empty());
     let height = if detail.is_some() { 36.0 } else { 22.0 };
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), sense);
+    let (auto_id, rect) = ui.allocate_space(vec2(ui.available_width(), height));
+    let response = ui.interact(rect, id.unwrap_or(auto_id), sense);
     if active || (response.hovered() && sense.senses_click()) {
         let alpha = if active { 28 } else { 12 };
         ui.painter().rect_filled(rect, 4.0, ui.visuals().text_color().gamma_multiply_u8(alpha));
