@@ -21,13 +21,13 @@ use self::updates::Updates;
 use crate::i18n::t;
 use crate::model::{Model, TermId};
 use crate::process;
-use crate::session::{Session, Size};
 use crate::style;
 use crate::terminal::colors;
+use crate::terminal::session::{Session, Size};
+use crate::terminal::view::TermView;
 use crate::ui::sidebar::{Rename, Sidebar};
 use crate::ui::title_bar::{title_bar, update_button};
 use crate::update::Updater;
-use crate::view::TermView;
 
 const POLL: Duration = Duration::from_millis(700);
 

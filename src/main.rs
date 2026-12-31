@@ -1,17 +1,13 @@
 mod app;
 mod i18n;
-mod input;
-mod link;
 mod model;
 mod process;
-mod session;
 mod state;
 mod style;
 mod terminal;
 mod themes;
 mod ui;
 mod update;
-mod view;
 
 use eframe::egui;
 

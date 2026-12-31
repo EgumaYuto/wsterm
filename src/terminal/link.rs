@@ -87,7 +87,7 @@ fn url_at(chars: &[char], index: usize) -> Option<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::Size;
+    use crate::terminal::session::Size;
     use alacritty_terminal::event::VoidListener;
     use alacritty_terminal::term::Config;
     use alacritty_terminal::vte::ansi::Processor;
