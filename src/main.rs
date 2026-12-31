@@ -1,4 +1,5 @@
 mod app;
+mod command;
 mod i18n;
 mod input;
 mod link;
