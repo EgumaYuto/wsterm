@@ -42,6 +42,7 @@ pub struct SavedSection {
     pub name: String,
     /// Index in `State::sections`.
     pub parent: Option<usize>,
+    pub collapsed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -62,7 +63,11 @@ fn full_width() -> f32 {
 impl State {
     pub fn capture(model: &Model, zoom: f32) -> Self {
         let index = |id: Option<SectionId>| model.sections.iter().position(|s| Some(s.id) == id);
-        let sections = model.sections.iter().map(|s| SavedSection { name: s.name.clone(), parent: index(s.parent) });
+        let sections = model.sections.iter().map(|s| SavedSection {
+            name: s.name.clone(),
+            parent: index(s.parent),
+            collapsed: s.collapsed,
+        });
         let tabs = model.tabs.iter().map(|tab| SavedTab {
             name: tab.name.clone(),
             panes: tab
@@ -194,10 +199,11 @@ mod tests {
         let work = m.add_section(None, "work");
         m.add_section(Some(work), "empty");
         m.open_in_new_tab(4, "c", Some(work));
+        m.toggle_section(work);
         m.focus(1);
         let state = State::capture(&m, 2.0);
-        let section = |name: &str, parent| SavedSection { name: name.into(), parent };
-        assert_eq!(state.sections, [section("work", None), section("empty", Some(0))]);
+        let section = |name: &str, parent, collapsed| SavedSection { name: name.into(), parent, collapsed };
+        assert_eq!(state.sections, [section("work", None, true), section("empty", Some(0), false)]);
         assert_eq!((state.tabs[0].section, state.active), (Some(0), 1));
         assert!(state.others_collapsed);
         assert_eq!(state.tabs[1].panes[1].cwd.as_deref(), Some(Path::new("/tmp")));

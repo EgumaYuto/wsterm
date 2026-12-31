@@ -55,6 +55,9 @@ impl App {
             .map(|saved| {
                 let id = self.model.add_section(None, t!("sidebar.new_section"));
                 self.model.rename_section(id, &saved.name);
+                if saved.collapsed {
+                    self.model.toggle_section(id);
+                }
                 id
             })
             .collect();
