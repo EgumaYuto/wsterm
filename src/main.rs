@@ -5,7 +5,6 @@ mod link;
 mod model;
 mod process;
 mod session;
-mod settings;
 mod state;
 mod style;
 mod terminal;

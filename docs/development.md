@@ -19,11 +19,12 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/session.rs`: PTY and terminal emulation (`alacritty_terminal`); one `Session` per shell
 - `src/state.rs`: saves and restores workspaces
 - `src/update.rs`: downloads, verifies and installs new releases
-- `src/settings.rs`: settings window
 - `src/i18n.rs`: text in the user's language, from `locales/*.toml`
 - `src/themes.rs`: color themes offered in the settings
 - `src/style.rs`: reads and edits the configuration file; `src/config.toml` is the template written on first use
 - `src/terminal/`: fonts (`fonts.rs`) and colors (`colors.rs`) of the terminal
+- `src/ui/settings.rs`: settings window
+- `src/ui/sidebar.rs`: sidebar and renaming; returns commands instead of changing the app
 - `src/ui/title_bar.rs`: title bar of the main and settings windows, and the update button
 - `src/view.rs`: grid rendering, keyboard, IME and mouse handling
 - `src/link.rs`: finds URLs and OSC 8 links in the terminal
@@ -33,7 +34,7 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/app/restore.rs`: saves the workspaces, and reopens them and resumes Claude Code at the next start
 - `src/app/updates.rs`: follows the check and download of a new release, and installs it on exit
 - `src/ui/theme.rs`: colors of egui widgets from the configured ones
-- `src/app/mod.rs`: sidebar, panes, running commands, renaming and process polling (every 700 ms)
+- `src/app/mod.rs`: panes, running commands and process polling (every 700 ms)
 
 `scripts/licenses.py` collects the licenses of all libraries into the app. If it fails after a dependency
 change, see [licenses/README.md](../licenses/README.md).

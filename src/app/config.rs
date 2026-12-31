@@ -5,9 +5,9 @@ use std::path::Path;
 use eframe::egui;
 
 use crate::i18n::{self, t};
-use crate::settings::{self, Settings};
 use crate::style::{self, Style};
 use crate::terminal::fonts;
+use crate::ui::settings::{self, Settings};
 use crate::ui::theme;
 
 fn settings_id() -> egui::ViewportId {
