@@ -2,13 +2,23 @@
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 
-use crate::model::{TabId, TermId};
+use crate::model::{SectionId, TabId, TermId};
 
 /// Something in the sidebar that has a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Target {
+    Section(SectionId),
     Tab(TabId),
     Pane(TermId),
+}
+
+/// Where a new tab goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Destination {
+    /// In the section of the active tab.
+    WithActive,
+    /// In this section, or outside any.
+    In(Option<SectionId>),
 }
 
 /// Run by `App::run`. Those about the active pane or tab mean the one that is active when they run,
@@ -16,9 +26,11 @@ pub enum Target {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     /// Opens a terminal in a new tab, in the directory of the active pane.
-    Open,
+    Open(Destination),
     /// Lets the user choose the directory for a new tab.
-    OpenDirectory,
+    OpenDirectory(Destination),
+    /// Adds a section inside this one, or outside any, and starts naming it.
+    NewSection(Option<SectionId>),
     /// Opens a terminal next to the active pane, in the same directory.
     Split,
     /// Closes the active pane.
@@ -31,7 +43,7 @@ pub enum Command {
     RenameTab,
     /// Lets the user type a new name in the sidebar.
     StartRename(Target),
-    /// Gives the name the user typed. An empty one restores the automatic name.
+    /// Gives the name the user typed. An empty one restores the automatic name, or keeps that of a section.
     SetName(Target, String),
     /// Selects the tab at this index.
     Select(usize),
@@ -84,10 +96,10 @@ pub fn shortcuts(ctx: &egui::Context) -> Vec<Command> {
         commands.push(Command::CyclePane(-1));
     }
     if hit(cmd, Key::T) {
-        commands.push(Command::Open);
+        commands.push(Command::Open(Destination::WithActive));
     }
     if hit(cmd, Key::O) {
-        commands.push(Command::OpenDirectory);
+        commands.push(Command::OpenDirectory(Destination::WithActive));
     }
     if hit(cmd, Key::D) {
         commands.push(Command::Split);
@@ -148,8 +160,8 @@ mod tests {
             (OPTION, Key::ArrowRight, Command::CyclePane(1)),
             (CMD, Key::OpenBracket, Command::CyclePane(-1)),
             (OPTION, Key::ArrowLeft, Command::CyclePane(-1)),
-            (CMD, Key::T, Command::Open),
-            (CMD, Key::O, Command::OpenDirectory),
+            (CMD, Key::T, Command::Open(Destination::WithActive)),
+            (CMD, Key::O, Command::OpenDirectory(Destination::WithActive)),
             (CMD, Key::D, Command::Split),
             (CMD, Key::W, Command::Close),
             (CMD, Key::Plus, Command::Zoom(1.0)),
@@ -168,7 +180,13 @@ mod tests {
     #[test]
     fn the_order_does_not_depend_on_the_keys_pressed_first() {
         let keys = [(CMD, Key::Num1), (CMD, Key::W), (CMD, Key::T), (SHIFT, Key::CloseBracket), (CMD, Key::R)];
-        let commands = [Command::RenameTab, Command::CycleTab(1), Command::Open, Command::Close, Command::Select(0)];
+        let commands = [
+            Command::RenameTab,
+            Command::CycleTab(1),
+            Command::Open(Destination::WithActive),
+            Command::Close,
+            Command::Select(0),
+        ];
         assert_eq!(pressed(&keys), commands);
     }
 }

@@ -1,12 +1,15 @@
-//! The sidebar: tabs, and the agents running in them.
+//! The sidebar: sections with their tabs, and the agents running in them.
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, Color32, Key, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 
-use crate::app::command::{Command, Target};
+use crate::app::command::{Command, Destination, Target};
 use crate::i18n::t;
-use crate::model::{Model, Place, Status, Tab};
+use crate::model::{Item, Model, Place, Section, Status, Tab};
 use crate::style::Colors;
+
+/// How far a level of the tree is moved to the right. Lines up with the name of the section above.
+const INDENT: f32 = 14.0;
 
 /// A name being typed in the sidebar.
 pub struct Rename {
@@ -50,24 +53,67 @@ impl<'a> Sidebar<'a> {
             ui.label(RichText::new(t!("sidebar.tabs")).color(self.colors.muted).small());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("+").on_hover_text(t!("sidebar.new_terminal")).clicked() {
-                    self.commands.push(Command::Open);
+                    self.commands.push(Command::Open(Destination::In(None)));
                 }
                 if ui.small_button("📂").on_hover_text(t!("sidebar.open_directory")).clicked() {
-                    self.commands.push(Command::OpenDirectory);
+                    self.commands.push(Command::OpenDirectory(Destination::In(None)));
+                }
+                let button = ui.add(egui::Button::new("").small().min_size(vec2(20.0, 0.0)));
+                new_section_icon(ui.painter(), button.rect.center(), ui.style().interact(&button).text_color());
+                if button.on_hover_text(t!("sidebar.new_section")).clicked() {
+                    self.commands.push(Command::NewSection(None));
                 }
             });
         });
         ui.add_space(4.0);
 
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for (i, tab) in self.model.tabs.iter().enumerate() {
-                self.tab(ui, i, tab);
-                self.tab_agents(ui, tab);
+            // Deep levels share an indent, so that names keep some room.
+            let limit = ui.available_width() / 2.0;
+            for (depth, item) in self.model.tree() {
+                let mut area = ui.available_rect_before_wrap();
+                area.min.x += (depth as f32 * INDENT).min(limit);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| match item {
+                    Item::Section(section) => self.section(ui, section),
+                    Item::Tab(i, tab) => {
+                        self.tab(ui, i, tab);
+                        self.tab_agents(ui, tab);
+                    }
+                });
             }
             self.agents(ui);
             self.others(ui);
         });
         self.commands
+    }
+
+    fn section(&mut self, ui: &mut Ui, section: &Section) {
+        let target = Target::Section(section.id);
+        if self.rename_field(ui, target) {
+            return;
+        }
+        let mark = Some((Mark::Section, self.colors.muted));
+        let r = row(ui, false, mark, RichText::new(&section.name), None, Sense::click());
+        if ui.rect_contains_pointer(r.rect) {
+            let foreground = self.colors.foreground;
+            let color = |r: &egui::Response| if r.hovered() { foreground } else { self.colors.muted };
+            let button = self.row_button(ui, r.rect, 0, ("new tab", target));
+            let stroke = Stroke::new(1.3, color(&button));
+            let center = button.rect.center();
+            ui.painter().line_segment([center - vec2(4.0, 0.0), center + vec2(4.0, 0.0)], stroke);
+            ui.painter().line_segment([center - vec2(0.0, 4.0), center + vec2(0.0, 4.0)], stroke);
+            if button.on_hover_text(t!("sidebar.new_tab_inside")).clicked() {
+                self.commands.push(Command::Open(Destination::In(Some(section.id))));
+            }
+            let button = self.row_button(ui, r.rect, 1, ("new section", target));
+            new_section_icon(ui.painter(), button.rect.center(), color(&button));
+            if button.on_hover_text(t!("sidebar.new_section_inside")).clicked() {
+                self.commands.push(Command::NewSection(Some(section.id)));
+            }
+        }
+        if r.on_hover_text(t!("sidebar.rename_section")).double_clicked() {
+            self.commands.push(Command::StartRename(target));
+        }
     }
 
     fn tab(&mut self, ui: &mut Ui, index: usize, tab: &Tab) {
@@ -182,6 +228,8 @@ impl<'a> Sidebar<'a> {
         let mut output = egui::TextEdit::singleline(&mut rename.text).desired_width(f32::INFINITY).show(ui);
         if !rename.started {
             rename.started = true;
+            // A new section can be outside the visible part of the list.
+            output.response.scroll_to_me(None);
             output.response.request_focus();
             let all = CCursorRange::two(CCursor::new(0), CCursor::new(rename.text.chars().count()));
             output.state.cursor.set_char_range(Some(all));
@@ -201,14 +249,9 @@ impl<'a> Sidebar<'a> {
         if !armed && !ui.rect_contains_pointer(row) {
             return false;
         }
-        let rect = egui::Rect::from_center_size(row.right_center() - vec2(12.0, 0.0), egui::Vec2::splat(16.0));
-        let response = ui.interact(rect, ui.scope_id().with(("close", target)), Sense::click());
         let colors = self.colors;
-        // Cover the end of a long name.
-        ui.painter().rect_filled(rect.expand(1.0), 4.0, colors.sidebar.lerp_to_gamma(colors.foreground, 0.12));
-        if response.hovered() {
-            ui.painter().rect_filled(rect, 4.0, colors.foreground.gamma_multiply(0.15));
-        }
+        let response = self.row_button(ui, row, 0, ("close", target));
+        let rect = response.rect;
         let color = match (armed, response.hovered()) {
             (true, _) => colors.accent,
             (false, true) => colors.foreground,
@@ -219,6 +262,20 @@ impl<'a> Sidebar<'a> {
         ui.painter().line_segment([cross.left_top(), cross.right_bottom()], stroke);
         ui.painter().line_segment([cross.right_top(), cross.left_bottom()], stroke);
         response.on_hover_text(t!("sidebar.close_tab")).clicked()
+    }
+
+    /// The background of a button over a row. `slot` counts from the right end.
+    fn row_button(&self, ui: &Ui, row: Rect, slot: u8, id: impl egui::AsIdSalt) -> egui::Response {
+        let center = row.right_center() - vec2(12.0 + 18.0 * f32::from(slot), 0.0);
+        let rect = Rect::from_center_size(center, egui::Vec2::splat(16.0));
+        let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
+        let colors = self.colors;
+        // Cover the end of a long name.
+        ui.painter().rect_filled(rect.expand(1.0), 4.0, colors.sidebar.lerp_to_gamma(colors.foreground, 0.12));
+        if response.hovered() {
+            ui.painter().rect_filled(rect, 4.0, colors.foreground.gamma_multiply(0.15));
+        }
+        response
     }
 }
 
@@ -232,9 +289,26 @@ fn status_look(status: Option<Status>, colors: &Colors) -> (Color32, &'static st
     }
 }
 
-/// What stands before the name of an agent. The shapes differ, so that the color is free for the status.
+/// Outline of a folder.
+fn folder(painter: &Painter, center: Pos2, stroke: Stroke) {
+    let points = [(-5.0, -4.0), (-1.5, -4.0), (0.0, -2.5), (5.0, -2.5), (5.0, 4.0), (-5.0, 4.0)];
+    painter.add(Shape::closed_line(points.map(|(x, y)| center + vec2(x, y)).into(), stroke));
+}
+
+/// A folder with a plus in it.
+fn new_section_icon(painter: &Painter, center: Pos2, color: Color32) {
+    let stroke = Stroke::new(1.0, color);
+    folder(painter, center, stroke);
+    let plus = center + vec2(0.0, 0.75);
+    painter.line_segment([plus - vec2(2.0, 0.0), plus + vec2(2.0, 0.0)], stroke);
+    painter.line_segment([plus - vec2(0.0, 2.0), plus + vec2(0.0, 2.0)], stroke);
+}
+
+/// What stands before a name. The shapes of agents differ, so that the color is free for the status.
 #[derive(Clone, Copy)]
 enum Mark {
+    /// A folder.
+    Section,
     /// In one of our panes.
     Dot,
     /// Two stacked sheets.
@@ -248,6 +322,7 @@ impl Mark {
         let stroke = Stroke::new(1.2, color);
         let at = |x: f32, y: f32| center + vec2(x, y);
         match self {
+            Self::Section => folder(painter, center, Stroke::new(1.0, color)),
             Self::Dot => {
                 painter.circle_filled(center, 3.5, color);
             }

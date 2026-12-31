@@ -17,6 +17,7 @@ cabostty updates itself only when it runs from `cabostty.app` in a folder it can
 The window has a sidebar on the left and a terminal on the right.
 
 - A **tab** is a group of terminals, usually for one repository or task. The sidebar lists them under "Tabs", and the title bar shows the name of the current one.
+- A **section** is a named group of tabs and other sections, like a directory. Sections are optional.
 - A **pane** is one shell. A tab starts with one pane. When it has two or more, they are shown side by side, with a line above the active one.
 - An **agent** is a pane where Claude Code is running. The sidebar shows it below its tab, and lists all of them under "Agents", until Claude Code exits.
 
@@ -28,14 +29,30 @@ With nothing to restore, cabostty opens one tab in `~/.cabostty/ws`, creating th
 
 | To | Do |
 |---|---|
-| Open a terminal in a new tab | ⌘T, or the `+` button in the sidebar |
-| Choose a directory and open it in a new tab | ⌘O, or the 📂 button in the sidebar |
+| Open a terminal in a new tab | ⌘T, or the `+` button at the top of the sidebar |
+| Choose a directory and open it in a new tab | ⌘O, or the 📂 button at the top of the sidebar |
+| Open a terminal in a new tab of a section | Point at the section in the sidebar and click `+` |
 | Open a background session of Claude Code | Click it under "Other agents" in the sidebar |
 | Split the current pane and open a terminal on its right | ⌘D |
 
 ⌘T and ⌘D start in the working directory of the current terminal. The ⌘O dialog also starts there, and can create a new directory.
 
 ![⌘T opens a terminal in a new tab, and ⌘D splits it into two panes. ⌘\[ and a click then switch between the panes, and a line above the active one moves along.](media/panes.en.webp)
+
+### Sections
+
+With many tabs, you can group them into sections. The sidebar shows sections and tabs as a tree. At each level, sections come first, then tabs.
+
+| To | Do |
+|---|---|
+| Add a section | Click the folder with a plus at the top of the sidebar |
+| Add a section inside another one | Point at the section and click the folder with a plus |
+| Open a new tab in a section | Point at the section and click `+` |
+| Rename a section | Double-click it |
+
+A new section starts with its name being edited. Type a name and press Enter, or press Esc to keep the default one. Sections can be nested to any depth, and stay when they have no tabs.
+
+A new tab goes to the end of its section. ⌘T and ⌘O open it in the section of the active tab, or outside any section if that tab is in none. The buttons at the top of the sidebar, and background sessions of Claude Code, always open outside any section.
 
 ### Working with Claude Code
 
@@ -80,6 +97,8 @@ Tabs are named automatically after the active pane's directory:
 
 The name follows you as you `cd`. To set your own name, press ⌘R or double-click the tab in the sidebar, type it and press Enter. Esc cancels. A name you set stays until you clear it; renaming to an empty name brings the automatic name back.
 
+Sections are renamed the same way with a double-click. They have no automatic name, so an empty name keeps the previous one.
+
 Agents are listed by their tab's name. To give one its own name, press ⇧⌘R while the agent's pane is active, or double-click the agent in the sidebar. The name is kept when Claude Code exits and starts again in the same pane.
 
 ### Switching
@@ -92,11 +111,13 @@ Agents are listed by their tab's name. To give one its own name, press ⇧⌘R w
 | Go to the next or previous pane | ⌘] / ⌘[, or ⌥⌘→ / ⌥⌘← |
 | Go to a pane | Click it |
 
+The numbers and the next or previous tab follow the order in the sidebar, from top to bottom, whatever the section.
+
 Drag the line between two panes to change their widths. Double-click it to make all panes the same width.
 
 ### Closing
 
-⌘W closes the active pane. To close a tab with all its panes, point at it in the sidebar and click ×. A pane also closes when its shell exits, for example with `exit`. A tab disappears with its last pane, and cabostty quits when no tab is left.
+⌘W closes the active pane. To close a tab with all its panes, point at it in the sidebar and click ×. A pane also closes when its shell exits, for example with `exit`. A tab disappears with its last pane, and cabostty quits when no tab is left. Sections stay, and the next launch opens a new tab outside them.
 
 If Claude Code is running there, cabostty shows a warning first. Press ⌘W or click × again within 3 seconds to close it.
 
@@ -142,6 +163,7 @@ If `LANG` is not set, as when cabostty is opened from the Finder, it is set to `
 When you quit and open cabostty again, it restores:
 
 - the tabs, their order and which one was active
+- sections, their names and how they are nested, including empty ones
 - the panes in each tab, their widths and which one was active
 - tab names and agent names you set
 - each pane's working directory (if a directory no longer exists, its closest existing parent)

@@ -16,7 +16,7 @@ use alacritty_terminal::event::Event as TermEvent;
 use alacritty_terminal::vte::ansi::Rgb;
 use eframe::egui::{self, Ui};
 
-use self::command::{Command, Target};
+use self::command::{Command, Destination, Target};
 use self::config::Config;
 use self::restore::{Storage, first_dir};
 use self::updates::Updates;
@@ -106,7 +106,7 @@ impl App {
         if !app.model.tabs.is_empty() {
             return app;
         }
-        app.open(ctx, app.paths.home.as_deref().map(first_dir), true);
+        app.open_tab(ctx, app.paths.home.as_deref().map(first_dir), Destination::In(None));
         app
     }
 
@@ -119,7 +119,27 @@ impl App {
         self.zoom = self.font_size() - self.config.style.font.size;
     }
 
-    fn open(&mut self, ctx: &egui::Context, cwd: Option<PathBuf>, new_tab: bool) -> Option<TermId> {
+    /// Opens a terminal in a new tab.
+    fn open_tab(&mut self, ctx: &egui::Context, cwd: Option<PathBuf>, destination: Destination) -> Option<TermId> {
+        let section = match destination {
+            Destination::WithActive => self.model.active_section(),
+            Destination::In(section) => section,
+        };
+        self.open(ctx, cwd, |model, id, name| model.open_in_new_tab(id, name, section))
+    }
+
+    /// Opens a terminal next to the active pane.
+    fn split(&mut self, ctx: &egui::Context, cwd: Option<PathBuf>) -> Option<TermId> {
+        self.open(ctx, cwd, |model, id, _| model.split_active(id))
+    }
+
+    /// Starts a shell. `add` puts it in the model, with the name for a new tab.
+    fn open(
+        &mut self,
+        ctx: &egui::Context,
+        cwd: Option<PathBuf>,
+        add: impl FnOnce(&mut Model, TermId, &str),
+    ) -> Option<TermId> {
         self.next_id += 1;
         let id = self.next_id;
         let size = self
@@ -135,11 +155,7 @@ impl App {
                 self.opened = true;
                 self.sessions.insert(id, session);
                 self.views.insert(id, TermView::default());
-                if new_tab {
-                    self.model.open_in_new_tab(id, &name);
-                } else {
-                    self.model.split_active(id);
-                }
+                add(&mut self.model, id, &name);
                 if let Some(pane) = self.model.pane_mut(id) {
                     pane.cwd = cwd;
                 }
@@ -153,14 +169,14 @@ impl App {
     }
 
     /// Lets the user choose a directory and opens it in a new tab. Blocks until the dialog closes.
-    fn open_directory(&mut self, ctx: &egui::Context) {
+    fn open_directory(&mut self, ctx: &egui::Context, destination: Destination) {
         let mut dialog =
             rfd::FileDialog::new().set_title(t!("sidebar.choose_directory")).set_can_create_directories(true);
         if let Some(dir) = self.active_cwd() {
             dialog = dialog.set_directory(dir);
         }
         if let Some(dir) = dialog.pick_folder() {
-            self.open(ctx, Some(dir), true);
+            self.open_tab(ctx, Some(dir), destination);
         }
     }
 
@@ -178,6 +194,7 @@ impl App {
     /// Closes a pane, or a tab with all its panes. Asks for a second try while Claude Code runs in it.
     fn request_close(&mut self, target: Target) {
         let panes: Vec<_> = match target {
+            Target::Section(_) => return,
             Target::Pane(id) => self.model.pane_mut(id).map(|p| (p.id, p.agent)).into_iter().collect(),
             Target::Tab(id) => {
                 let tab = self.model.tabs.iter().find(|t| t.id == id);
@@ -199,14 +216,16 @@ impl App {
     }
 
     fn exists(&self, target: Target) -> bool {
-        self.model.tabs.iter().any(|tab| match target {
-            Target::Tab(id) => tab.id == id,
-            Target::Pane(id) => tab.panes.iter().any(|pane| pane.id == id),
-        })
+        match target {
+            Target::Section(id) => self.model.section(id).is_some(),
+            Target::Tab(id) => self.model.tabs.iter().any(|tab| tab.id == id),
+            Target::Pane(id) => self.model.tabs.iter().flat_map(|tab| &tab.panes).any(|pane| pane.id == id),
+        }
     }
 
     fn start_rename(&mut self, target: Target) {
         let text = match target {
+            Target::Section(id) => self.model.section(id).map(|s| s.name.clone()),
             Target::Tab(id) => self.model.tabs.iter().find(|t| t.id == id).map(|t| t.label().to_owned()),
             Target::Pane(id) => self.model.pane_mut(id).map(|t| t.agent_label().to_owned()),
         };
@@ -217,7 +236,7 @@ impl App {
     fn cancel_stale_rename(&mut self, ctx: &egui::Context) {
         let Some(rename) = &self.rename else { return };
         let shown = match rename.target() {
-            Target::Tab(id) => self.model.tabs.iter().any(|t| t.id == id),
+            Target::Section(_) | Target::Tab(_) => self.exists(rename.target()),
             Target::Pane(id) => self.model.agents().any(|(_, pane)| pane.id == id),
         };
         if !shown {
@@ -302,12 +321,16 @@ impl App {
     /// The one place that runs commands.
     fn run(&mut self, ctx: &egui::Context, command: Command) {
         match command {
-            Command::Open => {
-                self.open(ctx, self.active_cwd(), true);
+            Command::Open(destination) => {
+                self.open_tab(ctx, self.active_cwd(), destination);
             }
-            Command::OpenDirectory => self.open_directory(ctx),
+            Command::OpenDirectory(destination) => self.open_directory(ctx, destination),
+            Command::NewSection(parent) => {
+                let id = self.model.add_section(parent, t!("sidebar.new_section"));
+                self.start_rename(Target::Section(id));
+            }
             Command::Split => {
-                self.open(ctx, self.active_cwd(), false);
+                self.split(ctx, self.active_cwd());
             }
             Command::Close => {
                 if let Some(id) = self.model.active_term() {
@@ -326,6 +349,7 @@ impl App {
                 }
             }
             Command::StartRename(target) => self.start_rename(target),
+            Command::SetName(Target::Section(id), name) => self.model.rename_section(id, &name),
             Command::SetName(Target::Tab(id), name) => self.model.rename_tab(id, &name),
             Command::SetName(Target::Pane(id), name) => self.model.rename_agent(id, &name),
             Command::Select(index) => self.model.select(index),
@@ -474,6 +498,7 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Item;
     use crate::state::{State, Store};
     use crate::update::{self, Update};
     use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, pos2, vec2};
@@ -1484,6 +1509,172 @@ mod tests {
         second.save();
         assert_eq!(second.error, None);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+    }
+
+    impl Harness {
+        /// The tree in the sidebar, with one space per level. Tabs show the ID of their first terminal.
+        fn tree(&self) -> Vec<String> {
+            let text = |item| match item {
+                Item::Section(section) => section.name.clone(),
+                Item::Tab(_, tab) => tab.panes[0].id.to_string(),
+            };
+            self.app.model.tree().into_iter().map(|(depth, item)| " ".repeat(depth) + &text(item)).collect()
+        }
+
+        /// Clicks a button of a section, counted from the right.
+        fn click_section_button(&mut self, name: &str, slot: u8) {
+            let y = self.row(name).y;
+            let right = self.sidebar_right();
+            self.click(pos2(right - 12.0 - 18.0 * f32::from(slot), y));
+            self.frame(vec![]);
+        }
+
+        /// Right end of the rows in the sidebar, which has a margin.
+        fn sidebar_right(&self) -> f32 {
+            self.app.config.style.layout.sidebar_width - 8.0
+        }
+
+        /// Adds an outermost section with the button at the top.
+        fn new_section(&mut self) {
+            let open = self.row("📂");
+            self.click(open - vec2(26.0, 0.0));
+            self.frame(vec![]);
+        }
+
+        fn escape(&mut self) {
+            self.press(Modifiers::NONE, Key::Escape);
+            assert!(self.app.rename.is_none());
+        }
+    }
+
+    #[test]
+    fn sections_are_created_and_named_in_the_sidebar() {
+        let mut h = Harness::new("sections");
+        h.new_section();
+        assert!(h.app.rename.is_some(), "a new section starts with its name being edited");
+        h.enter("work");
+        assert_eq!((h.tree(), h.app.rename.is_some()), (vec!["work".into(), "1".into()], false));
+
+        h.click_section_button("work", 1);
+        assert!(h.app.rename.is_some());
+        h.frame(vec![Event::Text("typed".into())]);
+        h.escape();
+        let default = t!("sidebar.new_section");
+        assert_eq!(h.tree(), ["work".into(), format!(" {default}"), "1".into()], "Escape keeps the default name");
+
+        let row = h.row(default);
+        h.click(row);
+        assert!(h.app.rename.is_none());
+        h.click_again(row);
+        assert!(h.app.rename.is_some(), "a double click starts renaming");
+        h.frame(vec![]);
+        h.enter("api");
+        assert_eq!(h.tree(), ["work", " api", "1"]);
+
+        let row = h.row("work");
+        h.click(row);
+        h.click_again(row);
+        h.frame(vec![]);
+        h.frame(vec![key_event(Modifiers::NONE, Key::Backspace)]);
+        h.press(Modifiers::NONE, Key::Enter);
+        assert!(h.app.rename.is_none());
+        assert_eq!(h.tree(), ["work", " api", "1"], "an empty name keeps the previous one");
+    }
+
+    #[test]
+    fn new_tabs_go_to_the_section_they_are_opened_from() {
+        let mut h = Harness::new("section-tabs");
+        h.new_section();
+        h.enter("work");
+        h.click_section_button("work", 1);
+        h.enter("api");
+        h.click_section_button("api", 0);
+        assert_eq!((h.tree(), h.active()), (vec!["work".into(), " api".into(), "  2".into(), "1".into()], (0, 0)));
+        h.press(CMD, Key::T);
+        assert_eq!(h.tree(), ["work", " api", "  2", "  3", "1"], "in the section of the active tab");
+        h.click_section_button("work", 0);
+        let plus = h.row("+");
+        h.click(plus);
+        assert_eq!(h.tree(), ["work", " api", "  2", "  3", " 4", "1", "5"], "the button at the top");
+        h.press(CMD, Key::T);
+        assert_eq!(h.tree(), ["work", " api", "  2", "  3", " 4", "1", "5", "6"], "outside, like the active tab");
+
+        // The shortcuts follow the order shown.
+        for (modifiers, key, id) in [
+            (CMD, Key::Num1, 2),
+            (SHIFT_CMD, Key::CloseBracket, 3),
+            (SHIFT_CMD, Key::CloseBracket, 4),
+            (SHIFT_CMD, Key::CloseBracket, 1),
+            (SHIFT_CMD, Key::OpenBracket, 4),
+            (CMD, Key::Num5, 5),
+            (SHIFT_CMD, Key::CloseBracket, 6),
+            (SHIFT_CMD, Key::CloseBracket, 2),
+        ] {
+            h.press(modifiers, key);
+            assert_eq!(h.app.model.active_term(), Some(id), "after {modifiers:?} {key:?}");
+        }
+    }
+
+    #[test]
+    fn restores_sections() {
+        let mut h = Harness::new("restore-sections");
+        h.new_section();
+        h.enter("work");
+        h.click_section_button("work", 1);
+        h.enter("api");
+        h.new_section();
+        h.enter("empty");
+        h.click_section_button("api", 0);
+        h.press(CMD, Key::D);
+        h.click_section_button("work", 0);
+        assert_eq!(h.tree(), ["work", " api", "  2", " 4", "empty", "1"]);
+        let before = State::capture(&h.app.model, 0.0);
+        let mut h = h.restart();
+        let after = State::capture(&h.app.model, 0.0);
+        assert_eq!((&after.sections, after.active), (&before.sections, before.active));
+        assert_eq!(h.tree(), ["work", " api", "  1", " 3", "empty", "4"]);
+        assert_eq!(h.ids(), [vec![1, 2], vec![3], vec![4]]);
+
+        // Closing the last tab quits, but the sections stay.
+        for _ in 0..4 {
+            h.press(CMD, Key::W);
+        }
+        h.frame(vec![]);
+        assert!(h.closing);
+        let h = h.restart();
+        assert_eq!(h.tree(), ["work", " api", "empty", "1"]);
+        assert_eq!(h.app.model.active_pane().unwrap().cwd, Some(h.home.first_dir()));
+    }
+
+    /// Starts with this content of `state.json`.
+    fn start_with(test: &str, state: &str) -> Harness {
+        let home = Home::new(test);
+        let dir = Store::dir_in(&home.0);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("state.json"), state).unwrap();
+        Harness::start(home)
+    }
+
+    #[test]
+    fn restores_a_state_without_sections() {
+        let tabs = r#"{"name":"a","tabs":[{}]},{"name":"b","tabs":[{}]}"#;
+        let h = start_with("no-sections", &format!(r#"{{"workspaces":[{tabs}],"active":1}}"#));
+        assert_eq!((h.tree(), h.active()), (vec!["1".into(), "2".into()], (1, 0)));
+        assert_eq!(h.app.error, None);
+    }
+
+    #[test]
+    fn wrong_parents_lose_no_tabs() {
+        let tab = |section: usize| format!(r#"{{"tabs":[{{}}],"section":{section}}}"#);
+        let tabs = [0, 1, 2, 3, 99].map(tab).join(",");
+        // `self` holds itself, `a` and `b` hold each other, and the parent of `lost` does not exist.
+        let sections = r#"{"name":"self","parent":0},{"name":"a","parent":2},{"name":"b","parent":1},
+            {"name":"lost","parent":99}"#;
+        let state = format!(r#"{{"workspaces":[{tabs}],"sections":[{sections}],"active":1}}"#);
+        let h = start_with("wrong-parents", &state);
+        assert_eq!(h.tree(), ["self", " 1", "b", " a", "  2", " 3", "lost", " 4", "5"]);
+        assert_eq!(h.app.model.active_term(), Some(2), "the order changed, but not the active tab");
+        assert_eq!(h.app.error, None);
     }
 
     /// A program that does not exist, so that no shell can start.
