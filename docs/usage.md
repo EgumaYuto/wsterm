@@ -16,7 +16,7 @@ The window has a sidebar on the left and a terminal on the right.
 
 - A **workspace** is a group of terminals, usually for one repository or task. The sidebar lists them under "Workspaces", and the title bar shows the name of the current one.
 - A **pane** is one shell. A workspace starts with one pane. When it has two or more, they are shown side by side, with a line above the active one.
-- An **agent** is a pane where Claude Code is running. The sidebar lists all of them under "Agents" until Claude Code exits.
+- An **agent** is a pane where Claude Code is running. The sidebar shows it below its workspace, and lists all of them under "Agents", until Claude Code exits.
 
 ### First launch
 

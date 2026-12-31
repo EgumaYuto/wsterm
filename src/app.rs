@@ -11,7 +11,7 @@ use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, Color32, Key, KeyboardShortcut, Modifiers, RichText, Sense, Ui, vec2};
 
 use crate::i18n::{self, t};
-use crate::model::{Model, Status, TermId, WsId};
+use crate::model::{Model, Status, TermId, Workspace, WsId};
 use crate::process;
 use crate::session::{Session, Size};
 use crate::settings::{self, Settings};
@@ -564,6 +564,7 @@ impl App {
             for (i, ws) in self.model.workspaces.clone().into_iter().enumerate() {
                 let target = Target::Workspace(ws.id);
                 if self.rename_field(ui, target) {
+                    self.workspace_agents(ui, &ws);
                     continue;
                 }
                 let name = RichText::new(ws.label()).strong();
@@ -581,9 +582,27 @@ impl App {
                 if r.double_clicked() {
                     self.start_rename(target);
                 }
+                self.workspace_agents(ui, &ws);
             }
             self.agents(ui);
         });
+    }
+
+    /// Lists what runs in a workspace, below its row. The details are in the list of agents.
+    fn workspace_agents(&mut self, ui: &mut Ui, ws: &Workspace) {
+        for pane in ws.panes.iter().filter(|p| p.agent) {
+            let (dot, status) = status_look(pane.status, &self.style.colors);
+            let text =
+                [pane.agent_label(), status].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+            let name = RichText::new(text).small().color(self.style.colors.muted);
+            let r = ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                row(ui, false, Some(dot), name, None)
+            });
+            if r.inner.clicked() {
+                self.model.focus(pane.id);
+            }
+        }
     }
 
     /// Lists every running Claude Code, whatever its workspace.
@@ -602,12 +621,7 @@ impl App {
                 continue;
             }
             let colors = &self.style.colors;
-            let (dot, status) = match pane.status {
-                Some(Status::Working) => (colors.ansi[4], t!("agent.working")),
-                Some(Status::Waiting) => (colors.accent, t!("agent.waiting")),
-                Some(Status::Idle) => (colors.ansi[2], t!("agent.idle")),
-                None => (colors.muted, ""),
-            };
+            let (dot, status) = status_look(pane.status, colors);
             let detail = [status, &pane.title].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
             let name = RichText::new(pane.agent_name.unwrap_or(workspace));
             let r = row(ui, active == Some(pane.id), Some(dot), name, Some((&detail, colors.muted)))
@@ -814,6 +828,16 @@ fn first_dir() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     let dir = home.join(".wsterm/ws");
     Some(if std::fs::create_dir_all(&dir).is_ok() { dir } else { home })
+}
+
+/// Dot color and text for what an agent is doing.
+fn status_look(status: Option<Status>, colors: &style::Colors) -> (Color32, &'static str) {
+    match status {
+        Some(Status::Working) => (colors.ansi[4], t!("agent.working")),
+        Some(Status::Waiting) => (colors.accent, t!("agent.waiting")),
+        Some(Status::Idle) => (colors.ansi[2], t!("agent.idle")),
+        None => (colors.muted, ""),
+    }
 }
 
 /// One sidebar row, with a colored dot before the name if given. Long text is truncated.
