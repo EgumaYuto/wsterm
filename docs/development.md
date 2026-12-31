@@ -68,7 +68,7 @@ mise exec -- cargo test clips::generate -- --ignored --nocapture
 
 This runs the real app without a window, with a temporary home and a fixed shell prompt, and needs no permissions. It takes a few minutes and prints the length and size of each clip. A plain `cargo test` skips it.
 
-To add a clip, write a function like `panes` in `src/app/clips.rs` and add it to `CLIPS`. Use `View::Terminal` to leave out the sidebar unless the clip is about it. It runs once for each language. Keep a clip between 5 and 10 seconds and below 1 MB, and add it to both guides with an alternative text. The guides must be complete without the clips.
+To add a clip, write a function like `panes` in `src/app/clips.rs` and add it to `CLIPS`. Use `View::Terminal` to leave out the sidebar unless the clip is about it. It runs once for each language. To show Claude Code, call `fake_claude` and write its text and session file from the script; never start the real one. Keep a clip between 5 and 10 seconds and below 1 MB, and add it to both guides with an alternative text. The guides must be complete without the clips.
 
 ## Pitfalls
 

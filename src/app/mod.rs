@@ -551,6 +551,13 @@ mod tests {
             std::fs::write(dir.join("config.toml"), format!("[claude]\nresume = false\n{config}")).unwrap();
         }
 
+        /// Writes the file of a Claude Code process. `session` is JSON without the braces.
+        pub(super) fn write_session(&self, pid: i32, session: &str) {
+            let dir = self.0.join(".claude/sessions");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("{pid}.json")), format!("{{{session}}}")).unwrap();
+        }
+
         /// Where the first tab opens.
         fn first_dir(&self) -> PathBuf {
             self.0.join(".cabostty/ws")
@@ -1056,19 +1063,27 @@ mod tests {
     }
 
     /// Runs something that looks like Claude Code outside cabostty. Ends with the test.
-    struct Outside(std::process::Child);
+    pub(super) struct Outside(std::process::Child);
 
     impl Outside {
         /// `session` is JSON without the braces.
         fn new(h: &Harness, session: &str) -> Self {
-            let program = h.home.0.join("outside/claude");
+            Self::start(&h.home, session)
+        }
+
+        pub(super) fn start(home: &Home, session: &str) -> Self {
+            let program = home.0.join("outside/claude");
             if !program.exists() {
                 std::fs::create_dir_all(program.parent().unwrap()).unwrap();
                 std::os::unix::fs::symlink("/bin/sleep", &program).unwrap();
             }
             let child = std::process::Command::new(program).arg("600").spawn().unwrap();
-            h.write_session(child.id() as i32, session);
+            home.write_session(child.id() as i32, session);
             Self(child)
+        }
+
+        pub(super) fn pid(&self) -> i32 {
+            self.0.id() as i32
         }
     }
 
@@ -1081,9 +1096,7 @@ mod tests {
 
     impl Harness {
         fn write_session(&self, pid: i32, session: &str) {
-            let dir = self.home.0.join(".claude/sessions");
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join(format!("{pid}.json")), format!("{{{session}}}")).unwrap();
+            self.home.write_session(pid, session);
         }
 
         /// Names of the agents outside cabostty.
