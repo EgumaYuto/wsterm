@@ -34,7 +34,7 @@ With nothing to restore, cabostty opens one workspace in `~/.cabostty/ws`, creat
 
 ⌘T and ⌘D start in the working directory of the current terminal. The ⌘O dialog also starts there, and can create a new directory.
 
-![⌘T opens a terminal in a new workspace, and ⌘D splits it into two panes. ⌘[ and a click then switch between the panes, and a line above the active one moves along.](media/panes.en.webp)
+![⌘T opens a terminal in a new workspace, and ⌘D splits it into two panes. ⌘\[ and a click then switch between the panes, and a line above the active one moves along.](media/panes.en.webp)
 
 ### Working with Claude Code
 
