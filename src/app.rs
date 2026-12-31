@@ -967,36 +967,449 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::{Event, PointerButton, Pos2, Rect, Shape, pos2};
 
-    /// Runs the app without a window, on a temporary home directory.
+    const CMD: Modifiers = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
+    const SHIFT_CMD: Modifiers = Modifiers { shift: true, ..CMD };
+
+    /// A temporary home directory, removed at the end of the test.
+    struct Home(PathBuf);
+
+    impl Home {
+        /// `test` must be unique, because tests run at the same time.
+        fn new(test: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("cabostty-app-{test}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let home = Self(dir.canonicalize().unwrap());
+            home.configure("");
+            home
+        }
+
+        /// Never resumes, because that would type `claude` into a shell and could start the real one.
+        fn configure(&self, config: &str) {
+            let dir = self.0.join(".config/cabostty");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("config.toml"), format!("[claude]\nresume = false\n{config}")).unwrap();
+        }
+
+        /// Where the first workspace opens.
+        fn first_dir(&self) -> PathBuf {
+            self.0.join(".cabostty/ws")
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The app with real shells but without a window. Input goes in as egui events.
+    struct Harness {
+        app: App,
+        ctx: egui::Context,
+        time: f64,
+        /// Texts drawn in the last frame.
+        texts: Vec<(String, Rect)>,
+        /// Centers of the × buttons drawn in the last frame.
+        crosses: Vec<Pos2>,
+        /// The app asked to close the window in the last frame.
+        closing: bool,
+        // Dropped last, after the shells.
+        home: Home,
+    }
+
+    impl Harness {
+        fn new(test: &str) -> Self {
+            Self::start(Home::new(test))
+        }
+
+        fn start(home: Home) -> Self {
+            let ctx = egui::Context::default();
+            let paths = Paths { home: Some(home.0.clone()), claude: Some(home.0.join(".claude")) };
+            let app = App::start(&ctx, paths);
+            let mut h = Self { app, ctx, time: 0.0, texts: vec![], crosses: vec![], closing: false, home };
+            h.frame(vec![]);
+            h
+        }
+
+        /// Quits and starts again with the same home directory.
+        fn restart(self) -> Self {
+            let Self { mut app, home, .. } = self;
+            eframe::App::on_exit(&mut app);
+            drop(app);
+            Self::start(home)
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            self.time += 1.0 / 60.0;
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1100.0, 700.0)));
+            let raw = egui::RawInput { screen_rect, time: Some(self.time), events, ..Default::default() };
+            let app = &mut self.app;
+            let mut output = self.ctx.run_ui(raw, |ui| {
+                app.step(ui.ctx());
+                app.show(ui);
+            });
+            output.textures_delta.clear();
+            let close = egui::ViewportCommand::Close;
+            self.closing = output.viewport_output[&egui::ViewportId::ROOT].commands.contains(&close);
+            self.texts.clear();
+            self.crosses.clear();
+            for clipped in output.shapes {
+                match clipped.shape {
+                    Shape::Text(text) => {
+                        self.texts.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
+                    }
+                    // Only one of the two lines of a × goes down to the right.
+                    Shape::LineSegment { points: [a, b], .. } if a.x < b.x && a.y < b.y => {
+                        self.crosses.push(a + (b - a) / 2.0);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        /// Draws a frame that also reads the configuration, checks the processes and saves.
+        fn poll(&mut self) {
+            self.app.last_poll -= POLL;
+            self.frame(vec![]);
+        }
+
+        fn wait(&mut self, what: &str, ok: impl Fn(&App) -> bool) {
+            let end = Instant::now() + Duration::from_secs(30);
+            loop {
+                self.poll();
+                if ok(&self.app) {
+                    return;
+                }
+                assert!(Instant::now() < end, "timeout: {what}\n{}", screen(&self.app));
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        fn press(&mut self, modifiers: Modifiers, key: Key) {
+            self.frame(vec![key_event(modifiers, key)]);
+        }
+
+        fn enter(&mut self, text: &str) {
+            self.frame(vec![Event::Text(text.into()), key_event(Modifiers::NONE, Key::Enter)]);
+        }
+
+        /// Waits until the shell of the active pane runs commands and its directory is known.
+        fn wait_for_shell(&mut self) {
+            self.enter("echo ready-$((40+2))");
+            self.wait("the shell started", |app| screen(app).contains("ready-42"));
+            self.wait("the directory is known", |app| app.active_cwd().is_some());
+        }
+
+        /// Runs something that looks like Claude Code in the active pane.
+        fn run_claude(&mut self) {
+            // Symlink instead of copying: macOS kills copied system binaries.
+            std::os::unix::fs::symlink("/bin/sleep", self.home.0.join("claude")).unwrap();
+            self.wait_for_shell();
+            let command = format!("'{}' 600", self.home.0.join("claude").display());
+            self.enter(&command);
+            self.wait("claude started", |app| app.model.active_pane().unwrap().agent);
+        }
+
+        fn click(&mut self, pos: Pos2) {
+            // Too late to be a double click with the one before.
+            self.time += 1.0;
+            self.frame(vec![Event::PointerMoved(pos)]);
+            self.click_again(pos);
+        }
+
+        fn click_again(&mut self, pos: Pos2) {
+            for pressed in [true, false] {
+                let modifiers = Modifiers::NONE;
+                self.frame(vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers }]);
+            }
+        }
+
+        /// Position of a workspace in the sidebar.
+        fn row(&mut self, label: &str) -> Pos2 {
+            self.frame(vec![]);
+            // The title bar shows the label too.
+            let area = Rect::from_min_max(pos2(0.0, 28.0), pos2(self.app.style.layout.sidebar_width, 700.0));
+            let row = self.texts.iter().find(|(text, rect)| text == label && area.contains_rect(*rect));
+            row.unwrap_or_else(|| panic!("{label} is not in {:?}", self.texts)).1.center()
+        }
+
+        /// Clicks the × of a workspace, which shows while the pointer is on its row.
+        fn click_close(&mut self, label: &str) {
+            let row = self.row(label);
+            self.frame(vec![Event::PointerMoved(row)]);
+            let cross = self.crosses.iter().find(|c| (c.y - row.y).abs() < 11.0);
+            let cross = *cross.unwrap_or_else(|| panic!("no × for {label}"));
+            self.click(cross);
+        }
+
+        /// Renames the active workspace.
+        fn rename(&mut self, name: &str) {
+            self.press(CMD, Key::R);
+            self.enter(name);
+            assert_eq!(self.app.model.workspaces[self.app.model.active].name.as_deref(), Some(name));
+        }
+
+        /// Terminals by workspace.
+        fn ids(&self) -> Vec<Vec<TermId>> {
+            self.app.model.workspaces.iter().map(|w| w.panes.iter().map(|p| p.id).collect()).collect()
+        }
+
+        /// Index of the active workspace and of its active pane.
+        fn active(&self) -> (usize, usize) {
+            let model = &self.app.model;
+            (model.active, model.workspaces[model.active].active)
+        }
+
+        fn size(&self, id: TermId) -> Size {
+            self.app.sessions[&id].size
+        }
+    }
+
+    fn key_event(modifiers: Modifiers, key: Key) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    /// Text in the active terminal.
+    fn screen(app: &App) -> String {
+        let Some(session) = app.model.active_term().and_then(|id| app.sessions.get(&id)) else { return String::new() };
+        let term = session.term.lock();
+        term.renderable_content().display_iter.map(|c| c.c).collect()
+    }
+
     #[test]
     fn starts_with_one_workspace() {
-        let home = std::env::temp_dir().join(format!("cabostty-app-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(home.join(".config/cabostty")).unwrap();
-        std::fs::write(home.join(".config/cabostty/config.toml"), "[font]\nsize = 20").unwrap();
+        let home = Home::new("start");
+        home.configure("[font]\nsize = 20");
+        let mut h = Harness::start(home);
+        assert_eq!(h.ids(), [[1]]);
+        assert_eq!(h.app.model.active_pane().unwrap().cwd, Some(h.home.first_dir()));
+        assert_eq!(h.app.style.font.size, 20.0, "the configuration must come from the given home");
 
-        let ctx = egui::Context::default();
-        let paths = Paths { home: Some(home.clone()), claude: Some(home.join(".claude")) };
-        let mut app = App::start(&ctx, paths);
-        assert_eq!(app.model.workspaces.len(), 1);
-        assert_eq!(app.model.active_pane().unwrap().cwd, Some(home.join(".cabostty/ws")));
-        assert_eq!(app.style.font.size, 20.0, "the configuration must come from the given home");
+        h.poll();
+        assert_eq!(h.ids(), [[1]]);
+        assert_eq!((&h.app.error, &h.app.config_error), (&None, &None));
+        assert!(h.home.0.join("Library/Application Support/cabostty/state.json").is_file());
+    }
 
-        // Make the first frame poll, which also saves the state.
-        app.last_poll -= POLL;
-        let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1100.0, 700.0)));
-        let raw = egui::RawInput { screen_rect, ..Default::default() };
-        let mut output = ctx.run_ui(raw, |ui| {
-            app.step(ui.ctx());
-            app.show(ui);
-        });
-        output.textures_delta.clear();
+    #[test]
+    fn shortcuts_open_split_and_close() {
+        let mut h = Harness::new("open");
+        h.wait_for_shell();
+        h.press(CMD, Key::T);
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2]], (1, 0)));
+        assert_eq!(h.app.model.active_pane().unwrap().cwd, Some(h.home.first_dir()), "opens in the same directory");
 
-        assert_eq!(app.model.workspaces.len(), 1);
-        assert_eq!((&app.error, &app.config_error), (&None, &None));
-        assert!(home.join("Library/Application Support/cabostty/state.json").is_file());
-        drop(app);
-        std::fs::remove_dir_all(home).unwrap();
+        h.press(CMD, Key::Num1);
+        let full = h.size(1).cols;
+        h.press(CMD, Key::D);
+        assert_eq!((h.ids(), h.active()), (vec![vec![1, 3], vec![2]], (0, 1)));
+        assert_eq!(h.app.model.active_pane().unwrap().cwd, Some(h.home.first_dir()), "opens in the same directory");
+        assert!(h.size(1).cols <= full / 2 && h.size(1).cols.abs_diff(h.size(3).cols) <= 1, "side by side");
+
+        h.press(CMD, Key::W);
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2]], (0, 0)));
+        assert_eq!(h.size(1).cols, full, "the other pane takes the space");
+        h.press(CMD, Key::W);
+        assert_eq!(h.ids(), [[2]]);
+        assert!(!h.closing);
+        h.press(CMD, Key::W);
+        assert!(h.app.model.workspaces.is_empty() && h.app.sessions.is_empty() && h.app.views.is_empty());
+        h.frame(vec![]);
+        assert!(h.closing, "the window closes with the last terminal");
+    }
+
+    #[test]
+    fn shortcuts_switch_workspaces_and_panes() {
+        let mut h = Harness::new("switch");
+        h.press(CMD, Key::T);
+        h.press(CMD, Key::T);
+        h.press(CMD, Key::D);
+        h.press(CMD, Key::D);
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2], vec![3, 4, 5]], (2, 2)));
+
+        let mut check = |steps: &[(Modifiers, Key, (usize, usize))]| {
+            for &(modifiers, key, active) in steps {
+                h.press(modifiers, key);
+                assert_eq!(h.active(), active, "after {modifiers:?} {key:?}");
+            }
+        };
+        check(&[
+            (CMD, Key::CloseBracket, (2, 0)),
+            (CMD, Key::CloseBracket, (2, 1)),
+            (CMD, Key::OpenBracket, (2, 0)),
+            (CMD, Key::OpenBracket, (2, 2)),
+        ]);
+        check(&[
+            (CMD, Key::Num1, (0, 0)),
+            (CMD, Key::Num2, (1, 0)),
+            (CMD, Key::Num9, (1, 0)), // There is no ninth.
+            (CMD, Key::Num3, (2, 2)),
+        ]);
+        // Depending on the keyboard layout, Shift turns brackets into curly ones.
+        check(&[
+            (SHIFT_CMD, Key::CloseBracket, (0, 0)),
+            (SHIFT_CMD, Key::CloseCurlyBracket, (1, 0)),
+            (SHIFT_CMD, Key::OpenBracket, (0, 0)),
+            (SHIFT_CMD, Key::OpenCurlyBracket, (2, 2)),
+        ]);
+    }
+
+    #[test]
+    fn shortcuts_change_the_font_size() {
+        let mut h = Harness::new("zoom");
+        let normal = h.size(1);
+        assert_eq!(h.app.font_size(), 13.0);
+        h.press(CMD, Key::Plus);
+        h.press(CMD, Key::Equals);
+        assert_eq!(h.app.font_size(), 15.0);
+        let large = h.size(1);
+        assert!(large.cell_h > normal.cell_h && large.cols < normal.cols, "{normal:?} {large:?}");
+        for _ in 0..3 {
+            h.press(CMD, Key::Minus);
+        }
+        assert_eq!(h.app.font_size(), 12.0);
+        h.press(CMD, Key::Num0);
+        assert_eq!((h.app.font_size(), h.size(1)), (13.0, normal));
+        assert_eq!(h.app.style.font.size, 13.0, "the setting stays");
+    }
+
+    #[test]
+    fn sidebar_switches_and_renames() {
+        let mut h = Harness::new("sidebar");
+        h.rename("first");
+        h.press(CMD, Key::T);
+        h.rename("second");
+
+        let row = h.row("first");
+        h.click(row);
+        assert_eq!((h.active(), h.app.rename.is_some()), ((0, 0), false));
+        let row = h.row("second");
+        h.click(row);
+        assert_eq!((h.active(), h.app.rename.is_some()), ((1, 0), false));
+
+        let row = h.row("first");
+        h.click(row);
+        h.click_again(row);
+        assert!(h.app.rename.is_some(), "a double click starts renaming");
+        h.frame(vec![]);
+        h.enter("third");
+        let labels = |h: &Harness| h.app.model.workspaces.iter().map(|w| w.label().to_owned()).collect::<Vec<_>>();
+        assert!(h.app.rename.is_none());
+        assert_eq!(labels(&h), ["third", "second"]);
+
+        h.press(CMD, Key::R);
+        h.frame(vec![Event::Text("fourth".into())]);
+        h.press(Modifiers::NONE, Key::Escape);
+        assert!(h.app.rename.is_none());
+        assert_eq!(labels(&h), ["third", "second"], "Escape cancels");
+
+        h.click_close("third");
+        assert_eq!(labels(&h), ["second"]);
+    }
+
+    #[test]
+    fn enter_that_confirms_a_name_does_not_reach_the_terminal() {
+        let mut h = Harness::new("enter");
+        h.wait_for_shell();
+        // The shell runs this line in one piece only if nothing else arrives in the middle.
+        h.frame(vec![Event::Text("echo one-$((40+2))".into())]);
+        h.rename("name");
+        h.enter("-line");
+        h.wait("the line ran in one piece", |app| screen(app).contains("one-42-line"));
+    }
+
+    #[test]
+    fn closing_a_running_agent_takes_two_tries() {
+        let mut h = Harness::new("agent-pane");
+        h.press(CMD, Key::T);
+        h.run_claude();
+        h.press(CMD, Key::W);
+        assert_eq!(h.ids(), [[1], [2]], "the first try only asks");
+
+        // Later, it asks again.
+        h.app.close_armed.as_mut().unwrap().1 -= Duration::from_secs(3);
+        h.press(CMD, Key::W);
+        assert_eq!(h.ids(), [[1], [2]], "the first try was too long ago");
+        h.press(CMD, Key::W);
+        assert_eq!(h.ids(), [[1]]);
+    }
+
+    #[test]
+    fn closing_a_workspace_with_a_running_agent_takes_two_tries() {
+        let mut h = Harness::new("agent-workspace");
+        h.press(CMD, Key::T);
+        h.run_claude();
+        h.rename("busy");
+        h.click_close("busy");
+        assert_eq!(h.ids(), [[1], [2]], "the first try only asks");
+        h.click_close("busy");
+        assert_eq!(h.ids(), [[1]]);
+    }
+
+    #[test]
+    fn restores_the_saved_state() {
+        let mut h = Harness::new("restore");
+        let sub = h.home.first_dir().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        h.wait_for_shell();
+        h.rename("left alone");
+        h.press(CMD, Key::T);
+        h.wait_for_shell();
+        h.enter("cd sub");
+        h.wait("the directory changed", |app| app.model.active_pane().unwrap().cwd.as_ref() == Some(&sub));
+        h.press(CMD, Key::D);
+        h.wait_for_shell();
+        // Splitting the first pane again gives widths that opening the panes in order does not.
+        h.press(CMD, Key::OpenBracket);
+        h.press(CMD, Key::D);
+        h.wait_for_shell();
+        h.rename("split");
+        h.press(CMD, Key::T);
+        h.wait_for_shell();
+        h.press(CMD, Key::Num2);
+        h.press(CMD, Key::Plus);
+
+        let before = State::capture(&h.app.model, h.app.zoom);
+        let saved = &before.workspaces;
+        assert_eq!(
+            saved.iter().map(|w| w.name.as_deref()).collect::<Vec<_>>(),
+            [Some("left alone"), Some("split"), None]
+        );
+        assert_eq!(saved[1].panes.iter().map(|p| p.width).collect::<Vec<_>>(), [0.25, 0.25, 0.5]);
+        assert!(saved[1].panes.iter().all(|p| p.cwd.as_ref() == Some(&sub)));
+        assert_eq!((before.active, saved[1].active, before.zoom), (1, 1, 1.0));
+
+        let h = h.restart();
+        assert_eq!(State::capture(&h.app.model, h.app.zoom), before);
+        assert_eq!(h.app.sessions.len(), 5);
+        assert_eq!(h.app.error, None);
+    }
+
+    #[test]
+    fn applies_the_configuration_unless_it_has_a_mistake() {
+        let mut h = Harness::new("config");
+        let normal = h.size(1);
+        h.home.configure("[font]\nsize = 20\n[colors]\naccent = \"#112233\"");
+        h.poll();
+        let style = h.app.style.clone();
+        assert_eq!((style.font.size, style.colors.accent), (20.0, style::rgb(0x112233)));
+        h.frame(vec![]);
+        assert!(h.size(1).cell_h > normal.cell_h, "the terminal uses the new size");
+        assert_eq!((h.app.config_valid, &h.app.config_error), (true, &None));
+
+        for mistake in ["[font]\nsize = 0", "[font]\nsiez = 10", "[font"] {
+            h.home.configure(mistake);
+            h.poll();
+            assert_eq!(h.app.style, style, "{mistake}");
+            assert!(!h.app.config_valid && h.app.config_error.is_some(), "{mistake}");
+        }
+
+        h.home.configure("[font]\nsize = 10");
+        h.poll();
+        assert_eq!(h.app.style.font.size, 10.0);
+        assert_eq!((h.app.config_valid, &h.app.config_error), (true, &None));
     }
 }
