@@ -1,135 +1,22 @@
 //! Draws the terminal grid and handles keyboard and mouse input.
 
-use std::sync::Arc;
-
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{TermMode, point_to_viewport, viewport_to_point};
-use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
+use alacritty_terminal::vte::ansi::{CursorShape, NamedColor};
 use eframe::egui::{
     self, Align2, Color32, Event, EventFilter, FontFamily, FontId, IMEPurpose, ImeEvent, Rect, Sense, Stroke,
     StrokeKind, Ui, Vec2, output::IMEOutput, vec2,
 };
 use unicode_width::UnicodeWidthChar;
 
-use crate::i18n::t;
 use crate::input;
 use crate::link::{self, Link};
 use crate::session::{Session, Size};
 use crate::style::{self, Style};
-
-/// Font family for bold text outside the terminal.
-pub const UI_BOLD: &str = "ui-bold";
-
-/// Loads fonts. If `family` is not installed, uses Menlo and returns an error.
-pub fn install_fonts(ctx: &egui::Context, family: &str) -> Result<(), String> {
-    let mut fonts = egui::FontDefinitions::default();
-    let bold = FontFamily::Name("bold".into());
-    let mut mono = fonts.families[&FontFamily::Monospace].clone();
-    let mut bold_list = mono.clone();
-    let mut add = |name: &str, bytes: Option<Vec<u8>>, index: u32| {
-        let mut data = egui::FontData::from_owned(bytes?);
-        data.index = index;
-        fonts.font_data.insert(name.to_owned(), Arc::new(data));
-        Some(name.to_owned())
-    };
-    let mut load = |name: &str, path: &str, index: u32| add(name, std::fs::read(path).ok(), index);
-    let menlo = load("menlo", "/System/Library/Fonts/Menlo.ttc", 0);
-    let menlo_bold = load("menlo-bold", "/System/Library/Fonts/Menlo.ttc", 1);
-    let kanji = load("hiragino", "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", 0);
-    let kanji_bold = load("hiragino-bold", "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc", 0);
-    let symbols = load("symbols", "/System/Library/Fonts/Apple Symbols.ttf", 0);
-
-    let (mut custom, mut custom_bold) = (None, None);
-    if family != "Menlo" {
-        let mut db = fontdb::Database::new();
-        db.load_system_fonts();
-        let mut find = |name: &str, weight| {
-            let families = &[fontdb::Family::Name(family)];
-            let id = db.query(&fontdb::Query { families, weight, ..Default::default() })?;
-            let (bytes, index) = db.with_face_data(id, |data, index| (data.to_vec(), index))?;
-            add(name, Some(bytes), index)
-        };
-        custom = find("custom", fontdb::Weight::NORMAL);
-        custom_bold = find("custom-bold", fontdb::Weight::BOLD);
-    }
-    let found = family == "Menlo" || custom.is_some();
-
-    // egui's own UI font has no bold weight. Hiragino covers both Latin and Japanese.
-    let mut ui_bold = fonts.families[&FontFamily::Proportional].clone();
-    ui_bold.splice(0..0, kanji_bold.clone());
-    ui_bold.extend(symbols.clone());
-    fonts.families.insert(FontFamily::Name(UI_BOLD.into()), ui_bold);
-    mono.splice(0..0, [custom, menlo, kanji.clone(), symbols.clone()].into_iter().flatten());
-    bold_list.splice(0..0, [custom_bold, menlo_bold, kanji_bold, symbols.clone()].into_iter().flatten());
-    fonts.families.insert(FontFamily::Monospace, mono);
-    fonts.families.insert(bold, bold_list);
-    let ui_fonts = fonts.families.get_mut(&FontFamily::Proportional).unwrap();
-    ui_fonts.extend([kanji, symbols].into_iter().flatten());
-    ctx.set_fonts(fonts);
-    if found { Ok(()) } else { Err(t!("error.font", family = family)) }
-}
-
-fn palette(i: usize, style: &style::Colors) -> Color32 {
-    match i {
-        0..16 => style.ansi[i],
-        16..232 => {
-            let c = |n: usize| if n == 0 { 0 } else { (55 + 40 * n) as u8 };
-            let i = i - 16;
-            Color32::from_rgb(c(i / 36), c(i / 6 % 6), c(i % 6))
-        }
-        232..=255 => Color32::from_gray((8 + 10 * (i - 232)) as u8),
-        257 | 268 => style.background,
-        258 => style.cursor,
-        // Dim colors (259..267) are darker versions of the first 8 colors.
-        259..=266 => style.ansi[i - 259].lerp_to_gamma(Color32::BLACK, 0.3),
-        _ => style.foreground,
-    }
-}
-
-pub fn indexed(i: usize, colors: &Colors, style: &style::Colors) -> Color32 {
-    match colors[i] {
-        Some(Rgb { r, g, b }) => Color32::from_rgb(r, g, b),
-        None => palette(i, style),
-    }
-}
-
-/// Paints the title bar, because macOS leaves it unpainted in windows of a transparent app.
-/// The window needs a full-size content view. `right` adds controls at the right end.
-pub fn title_bar(ui: &mut Ui, title: &str, fill: Color32, text: Color32, right: impl FnOnce(&mut Ui)) {
-    /// Height of the macOS title bar.
-    const HEIGHT: f32 = 28.0;
-    if ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
-        return;
-    }
-    let frame = egui::Frame::new().fill(fill);
-    egui::Panel::top("title_bar").exact_size(HEIGHT).frame(frame).show_separator_line(false).show(ui, |ui| {
-        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-        if response.double_clicked() {
-            let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-        } else if response.drag_started() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        }
-        // Leave the same room on both sides for the window buttons and `right`, to keep the title centered.
-        let font = FontId::new(13.0, egui::FontFamily::Name(UI_BOLD.into()));
-        let title = egui::RichText::new(title).font(font).color(text);
-        ui.put(rect.shrink2(vec2(160.0, 0.0)), egui::Label::new(title).truncate().selectable(false));
-        let layout = egui::Layout::right_to_left(egui::Align::Center);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(10.0, 0.0))).layout(layout), right);
-    });
-}
-
-fn resolve(color: Color, colors: &Colors, style: &style::Colors) -> Color32 {
-    match color {
-        Color::Spec(Rgb { r, g, b }) => Color32::from_rgb(r, g, b),
-        Color::Indexed(i) => indexed(i as usize, colors, style),
-        Color::Named(n) => indexed(n as usize, colors, style),
-    }
-}
+use crate::terminal::colors::{indexed, resolve};
 
 /// Splits text into characters with their combining marks, and the number of columns each takes.
 fn clusters(text: &str) -> Vec<(String, usize)> {

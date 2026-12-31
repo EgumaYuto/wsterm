@@ -11,7 +11,7 @@ use eframe::egui::{
 use crate::i18n::{Language, t};
 use crate::style::{self, Colors, Style};
 use crate::themes::{THEMES, Theme};
-use crate::view;
+use crate::ui::title_bar::title_bar;
 
 pub const SIZE: [f32; 2] = [400.0, 560.0];
 
@@ -54,7 +54,7 @@ impl Settings {
         let before = style.clone();
         let popup_open = egui::Popup::is_any_open(ui.ctx());
         let fill = ui.visuals().window_fill;
-        view::title_bar(ui, t!("settings.title"), fill, style.colors.muted, |_| {});
+        title_bar(ui, t!("settings.title"), fill, style.colors.muted, |_| {});
         let frame = egui::Frame::new().fill(fill).inner_margin(16.0);
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 10.0);

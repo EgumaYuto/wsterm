@@ -23,6 +23,8 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/i18n.rs`: text in the user's language, from `locales/*.toml`
 - `src/themes.rs`: color themes offered in the settings
 - `src/style.rs`: reads and edits the configuration file; `src/config.toml` is the template written on first use
+- `src/terminal/`: fonts (`fonts.rs`) and colors (`colors.rs`) of the terminal
+- `src/ui/title_bar.rs`: title bar of the main and settings windows
 - `src/view.rs`: grid rendering, keyboard, IME and mouse handling
 - `src/link.rs`: finds URLs and OSC 8 links in the terminal
 - `src/input.rs`: converts keys and pasted text to bytes

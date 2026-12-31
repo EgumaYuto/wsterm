@@ -7,8 +7,8 @@ use eframe::egui;
 use crate::i18n::{self, t};
 use crate::settings::{self, Settings};
 use crate::style::{self, Style};
+use crate::terminal::fonts;
 use crate::ui::theme;
-use crate::view;
 
 fn settings_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("settings")
@@ -68,7 +68,7 @@ impl Config {
 
     fn apply(&mut self, ctx: &egui::Context, style: Style, load_fonts: bool) {
         i18n::set(style.general.language);
-        self.error = if load_fonts { view::install_fonts(ctx, &style.font.family).err() } else { None };
+        self.error = if load_fonts { fonts::install_fonts(ctx, &style.font.family).err() } else { None };
         let (theme, visuals) = theme::visuals(&style.colors);
         ctx.set_theme(theme);
         ctx.set_visuals_of(theme, visuals);

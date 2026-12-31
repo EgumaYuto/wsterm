@@ -21,8 +21,10 @@ use crate::process;
 use crate::session::{Session, Size};
 use crate::state::{State, Store};
 use crate::style;
+use crate::terminal::colors;
+use crate::ui::title_bar::title_bar;
 use crate::update::{self, Update, Updater};
-use crate::view::{self, TermView};
+use crate::view::TermView;
 
 const POLL: Duration = Duration::from_millis(700);
 
@@ -324,7 +326,7 @@ impl App {
                 TermEvent::ClipboardStore(_, text) => ctx.copy_text(text),
                 TermEvent::ColorRequest(index, format) => {
                     if let Some(s) = self.sessions.get(&id) {
-                        let c = view::indexed(index, s.term.lock().colors(), &self.config.style.colors);
+                        let c = colors::indexed(index, s.term.lock().colors(), &self.config.style.colors);
                         s.write(format(Rgb { r: c.r(), g: c.g(), b: c.b() }).into_bytes());
                     }
                 }
@@ -792,7 +794,7 @@ impl App {
         self.cancel_stale_rename(ui.ctx());
         let title = self.model.workspaces.get(self.model.active).map_or_else(String::new, |ws| ws.label().to_owned());
         let fill = ui.visuals().panel_fill;
-        view::title_bar(ui, &title, fill, self.config.style.colors.muted, |ui| self.update_button(ui));
+        title_bar(ui, &title, fill, self.config.style.colors.muted, |ui| self.update_button(ui));
         if let Err(e) = self.config.settings_window(&ui.ctx().clone(), self.paths.home.as_deref()) {
             self.error = Some(e);
         }
