@@ -34,7 +34,7 @@ pub struct Pane {
     pub session: Option<String>,
     /// None if Claude Code is not running or does not tell.
     pub status: Option<Status>,
-    /// When wsterm started resuming `session`. None once it runs.
+    /// When cabostty started resuming `session`. None once it runs.
     pub resuming: Option<Instant>,
     /// Share of the width, relative to the other panes.
     pub width: f32,

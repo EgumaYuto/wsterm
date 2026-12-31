@@ -17,12 +17,17 @@ use eframe::egui;
 fn main() -> eframe::Result {
     // SAFETY: no threads exist yet, so changing the environment is safe.
     unsafe {
-        // Keep a child Claude Code from thinking it is nested when wsterm is started from Claude Code.
+        // Keep a child Claude Code from thinking it is nested when cabostty is started from Claude Code.
         std::env::remove_var("CLAUDECODE");
         // LANG is unset when launched from Finder, which garbles Japanese text.
         if std::env::var_os("LANG").is_none() {
             std::env::set_var("LANG", "ja_JP.UTF-8");
         }
+    }
+    if let Some(home) = std::env::var_os("HOME")
+        && let Err(e) = state::import_from_wsterm(home.as_ref())
+    {
+        eprintln!("could not import the wsterm settings: {e}");
     }
     // Without this, eframe puts its own icon in the Dock, even over the one in the app bundle.
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("valid icon");
@@ -37,5 +42,5 @@ fn main() -> eframe::Result {
             .with_title_shown(false),
         ..Default::default()
     };
-    eframe::run_native("wsterm", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+    eframe::run_native("cabostty", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
 }

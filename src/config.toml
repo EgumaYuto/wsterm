@@ -1,4 +1,4 @@
-# wsterm configuration. Changes apply as soon as you save this file.
+# cabostty configuration. Changes apply as soon as you save this file.
 # Uncomment a line to change it. The values shown are the defaults.
 
 [general]
@@ -6,11 +6,11 @@
 #language = "en"
 
 [update]
-# Download new versions in the background and install them when wsterm quits.
+# Download new versions in the background and install them when cabostty quits.
 #auto = true
 
 [claude]
-# Resume Claude Code sessions when wsterm restores workspaces.
+# Resume Claude Code sessions when cabostty restores workspaces.
 #resume = true
 
 [font]

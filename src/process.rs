@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn finds_and_resumes_sessions() {
-        let dir = std::env::temp_dir().join(format!("wsterm-claude-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cabostty-claude-{}", std::process::id()));
         fs::create_dir_all(dir.join("sessions")).unwrap();
         fs::create_dir_all(dir.join("projects/-tmp")).unwrap();
         let id = "ed5aef47-9f7a-41b7-b774-429fb6d361e3";
@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn inspects_own_process() {
         let pid = std::process::id() as i32;
-        assert!(argv(pid).unwrap()[0].contains("wsterm"));
+        assert!(argv(pid).unwrap()[0].contains("cabostty"));
         assert_eq!(cwd(pid).unwrap(), std::env::current_dir().unwrap());
     }
 }

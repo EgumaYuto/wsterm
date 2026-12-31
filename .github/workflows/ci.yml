@@ -46,7 +46,7 @@ jobs:
           TARGETS: aarch64-apple-darwin x86_64-apple-darwin
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: wsterm-macos
+          name: cabostty-macos
           path: dist/*.zip
           if-no-files-found: error
 
@@ -71,8 +71,8 @@ jobs:
           fi
           # Waits if it is still running, and fails unless it succeeded.
           gh run watch "$run" --exit-status --interval 30 > /dev/null
-          gh run download "$run" --name wsterm-macos --dir dist
-          test -f "dist/wsterm-${GITHUB_REF_NAME#v}-macos-universal.zip"
+          gh run download "$run" --name cabostty-macos --dir dist
+          test -f "dist/cabostty-${GITHUB_REF_NAME#v}-macos-universal.zip"
         env:
           GH_TOKEN: ${{ github.token }}
       - run: gh release create "$GITHUB_REF_NAME" dist/*.zip --verify-tag --generate-notes
@@ -87,8 +87,8 @@ jobs:
         working-directory: main
         run: |
           version=${GITHUB_REF_NAME#v}
-          sum=$(sha256sum "../dist/wsterm-$version-macos-universal.zip" | cut -d ' ' -f 1)
-          sed -i -E "s/^  version \".*\"/  version \"$version\"/; s/^  sha256 \".*\"/  sha256 \"$sum\"/" Casks/wsterm.rb
+          sum=$(sha256sum "../dist/cabostty-$version-macos-universal.zip" | cut -d ' ' -f 1)
+          sed -i -E "s/^  version \".*\"/  version \"$version\"/; s/^  sha256 \".*\"/  sha256 \"$sum\"/" Casks/cabostty.rb
           git diff --quiet && exit 0
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

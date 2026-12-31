@@ -10,7 +10,7 @@ mise exec -- cargo clippy --all-targets
 mise exec -- cargo fmt
 ```
 
-wsterm supports macOS only: process detection and font paths depend on it.
+cabostty supports macOS only: process detection and font paths depend on it.
 
 ## Source layout
 
@@ -35,7 +35,7 @@ The icon is `assets/icon.svg`. After editing it, run `scripts/icon.sh` and commi
 
 ## How Claude Code is detected
 
-wsterm reads the arguments of the PTY's foreground process group (`tcgetpgrp`). It does not use hooks or change any Claude Code settings.
+cabostty reads the arguments of the PTY's foreground process group (`tcgetpgrp`). It does not use hooks or change any Claude Code settings.
 
 To resume sessions, it reads the session ID from `~/.claude/sessions/<pid>.json`. That file is not a documented interface: if it changes, sessions are no longer resumed, and nothing else breaks.
 
@@ -58,9 +58,9 @@ To add a language, add a file in `locales/` and a variant to `Language` in `src/
 mise exec -- scripts/bundle.sh
 ```
 
-This writes `dist/wsterm.app` and a zip for the current architecture. CI does the same for every push to `main` that changes more than Markdown files, the cask and the website, as a universal binary for Apple silicon and Intel; download it from the `wsterm-macos` artifact of the run.
+This writes `dist/cabostty.app` and a zip for the current architecture. CI does the same for every push to `main` that changes more than Markdown files, the cask and the website, as a universal binary for Apple silicon and Intel; download it from the `cabostty-macos` artifact of the run.
 
-To publish a release, set `version` in `Cargo.toml`, commit it together with the updated `Cargo.lock`, push it to `main`, and then push a matching tag such as `v0.1.0`. The tag does not build again: CI waits for the run on `main` for the same commit, attaches its zip to a GitHub release and points `Casks/wsterm.rb` at it. Without a successful run nothing is released. If that run got no macOS runner, rerun it, then rerun the release.
+To publish a release, set `version` in `Cargo.toml`, commit it together with the updated `Cargo.lock`, push it to `main`, and then push a matching tag such as `v0.1.0`. The tag does not build again: CI waits for the run on `main` for the same commit, attaches its zip to a GitHub release and points `Casks/cabostty.rb` at it. Without a successful run nothing is released. If that run got no macOS runner, rerun it, then rerun the release.
 
 Installed copies update themselves from the latest release. They expect a `vX.Y.Z` tag and a zip named `*-macos-universal.zip`, and check its SHA-256 digest from the GitHub API, its code signature, bundle ID and version. The signature is ad-hoc, so these checks catch corruption but trust whoever can publish releases. `cargo run` never updates.
 

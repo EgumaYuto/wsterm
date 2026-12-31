@@ -1,8 +1,8 @@
-# Using wsterm
+# Using cabostty
 
 English | [日本語](usage.ja.md)
 
-wsterm is a macOS terminal for working alongside Claude Code. It groups your shells into workspaces, notices when Claude Code starts in one of them, and brings everything back the next time you open it.
+cabostty is a macOS terminal for working alongside Claude Code. It groups your shells into workspaces, notices when Claude Code starts in one of them, and brings everything back the next time you open it.
 
 The [README](../README.md) is a short reference. This guide walks through the same features in more detail.
 
@@ -10,7 +10,7 @@ The [README](../README.md) is a short reference. This guide walks through the sa
 
 See [Install](../README.md#install) in the README for Homebrew, the install script, the release zip and building from source, and for how to uninstall.
 
-wsterm updates itself only when it runs from `wsterm.app` in a folder it can write to, such as `/Applications`. If macOS runs the app from a temporary read-only copy, which can happen when you open a browser download straight from the Downloads folder, wsterm asks you to move it. A copy started with `cargo run` never updates itself.
+cabostty updates itself only when it runs from `cabostty.app` in a folder it can write to, such as `/Applications`. If macOS runs the app from a temporary read-only copy, which can happen when you open a browser download straight from the Downloads folder, cabostty asks you to move it. A copy started with `cargo run` never updates itself.
 
 ## Workspaces, panes and agents
 
@@ -22,7 +22,7 @@ The window has a sidebar on the left and a terminal on the right.
 
 ### First launch
 
-With nothing to restore, wsterm opens one workspace in `~/.wsterm/ws`, creating that directory if needed. You can use it as a scratch area, or `cd` to a project.
+With nothing to restore, cabostty opens one workspace in `~/.cabostty/ws`, creating that directory if needed. You can use it as a scratch area, or `cd` to a project.
 
 ### Opening terminals
 
@@ -36,7 +36,7 @@ With nothing to restore, wsterm opens one workspace in `~/.wsterm/ws`, creating 
 
 ### Working with Claude Code
 
-Run `claude` in any pane as usual. wsterm checks every terminal's foreground process about every 0.7 seconds:
+Run `claude` in any pane as usual. cabostty checks every terminal's foreground process about every 0.7 seconds:
 
 - If the pane is alone in its workspace, the workspace stays as it is.
 - If the workspace has other panes, the pane moves to a new workspace of its own, placed right after the old one. That way each agent gets its own entry in the sidebar.
@@ -50,7 +50,7 @@ The "Agents" list in the sidebar shows every running Claude Code by its workspac
 
 The status comes from the files Claude Code keeps in `~/.claude/sessions`. It is left out if Claude Code does not record one.
 
-Click an agent to jump to it. wsterm recognizes the native `claude` binary and the npm version run through `node` or `bun`. It reads only the process arguments: it adds no hooks and changes no Claude Code settings.
+Click an agent to jump to it. cabostty recognizes the native `claude` binary and the npm version run through `node` or `bun`. It reads only the process arguments: it adds no hooks and changes no Claude Code settings.
 
 Some keys behave differently to suit Claude Code:
 
@@ -61,7 +61,7 @@ Some keys behave differently to suit Claude Code:
 
 Workspaces are named automatically after the active pane's directory:
 
-- Inside a Git repository: the repository name, followed by the branch in parentheses unless it is `main` or `master`, such as `wsterm (fix-ime)`. Worktrees and submodules work too.
+- Inside a Git repository: the repository name, followed by the branch in parentheses unless it is `main` or `master`, such as `cabostty (fix-ime)`. Worktrees and submodules work too.
 - In your home directory: `~`.
 - Elsewhere: the directory name.
 
@@ -83,9 +83,9 @@ Drag the line between two panes to change their widths. Double-click it to make 
 
 ### Closing
 
-⌘W closes the active pane. To close a workspace with all its panes, point at it in the sidebar and click ×. A pane also closes when its shell exits, for example with `exit`. A workspace disappears with its last pane, and wsterm quits when no workspace is left.
+⌘W closes the active pane. To close a workspace with all its panes, point at it in the sidebar and click ×. A pane also closes when its shell exits, for example with `exit`. A workspace disappears with its last pane, and cabostty quits when no workspace is left.
 
-If Claude Code is running there, wsterm shows a warning first. Press ⌘W or click × again within 3 seconds to close it.
+If Claude Code is running there, cabostty shows a warning first. Press ⌘W or click × again within 3 seconds to close it.
 
 ## The terminal
 
@@ -114,13 +114,13 @@ Each shell starts with these variables, which you can use in your shell configur
 |---|---|
 | `TERM` | `xterm-256color` |
 | `COLORTERM` | `truecolor` |
-| `TERM_PROGRAM` | `wsterm` |
+| `TERM_PROGRAM` | `cabostty` |
 
-If `LANG` is not set, as when wsterm is opened from the Finder, it is set to `ja_JP.UTF-8` so that Japanese text displays correctly. `CLAUDECODE` is removed, so Claude Code started inside wsterm does not think it is nested when wsterm itself was started from Claude Code.
+If `LANG` is not set, as when cabostty is opened from the Finder, it is set to `ja_JP.UTF-8` so that Japanese text displays correctly. `CLAUDECODE` is removed, so Claude Code started inside cabostty does not think it is nested when cabostty itself was started from Claude Code.
 
 ## Restoring your workspaces
 
-When you quit and open wsterm again, it restores:
+When you quit and open cabostty again, it restores:
 
 - the workspaces, their order and which one was active
 - the panes in each workspace, their widths and which one was active
@@ -131,11 +131,11 @@ When you quit and open wsterm again, it restores:
 
 The shells themselves start fresh. Screen contents and scrollback are not kept.
 
-To resume a session, wsterm types `claude --resume` with the session's ID into the new shell. Options you had passed to `claude`, such as `--model`, are not repeated. A session without any messages starts as a new one, and a session whose directory no longer exists is not resumed. To start with plain shells instead, uncheck **Resume sessions at launch** in the settings, or set `resume = false` under `[claude]`.
+To resume a session, cabostty types `claude --resume` with the session's ID into the new shell. Options you had passed to `claude`, such as `--model`, are not repeated. A session without any messages starts as a new one, and a session whose directory no longer exists is not resumed. To start with plain shells instead, uncheck **Resume sessions at launch** in the settings, or set `resume = false` under `[claude]`.
 
-State is saved about every 0.7 seconds while wsterm runs, and when it quits, to `~/Library/Application Support/wsterm/state.json`. If that file cannot be read, wsterm shows an error, starts with a new workspace and keeps the broken file as `state.json.broken`.
+State is saved about every 0.7 seconds while cabostty runs, and when it quits, to `~/Library/Application Support/cabostty/state.json`. If that file cannot be read, cabostty shows an error, starts with a new workspace and keeps the broken file as `state.json.broken`.
 
-You can run several copies of wsterm at once, but only the first one restores and saves workspaces, and only that one updates itself. The others start with a single workspace and forget their windows when they quit.
+You can run several copies of cabostty at once, but only the first one restores and saves workspaces, and only that one updates itself. The others start with a single workspace and forget their windows when they quit.
 
 ## Settings
 
@@ -151,14 +151,14 @@ At the bottom, **Reset to defaults** restores the defaults, and **Open file** op
 
 ### The configuration file
 
-Settings are saved to `~/.config/wsterm/config.toml`. The file is created from a template, with every setting commented out at its default, when you first change a setting or open the file.
+Settings are saved to `~/.config/cabostty/config.toml`. The file is created from a template, with every setting commented out at its default, when you first change a setting or open the file.
 
-You can edit it by hand. wsterm checks it about every 0.7 seconds and applies changes when you save. When the settings window saves, it changes only the values that differ and keeps your comments. It writes the file in place, so the file can be a symlink into a dotfiles repository.
+You can edit it by hand. cabostty checks it about every 0.7 seconds and applies changes when you save. When the settings window saves, it changes only the values that differ and keeps your comments. It writes the file in place, so the file can be a symlink into a dotfiles repository.
 
 | Key | Default | Allowed values |
 |---|---|---|
 | `[general]` `language` | `"en"` | `"en"` or `"ja"` (Japanese) |
-| `[update]` `auto` | `true` | `true` or `false`. Takes effect the next time wsterm starts |
+| `[update]` `auto` | `true` | `true` or `false`. Takes effect the next time cabostty starts |
 | `[claude]` `resume` | `true` | `true` or `false`. Whether to resume Claude Code sessions when restoring workspaces |
 | `[font]` `family` | `"Menlo"` | Any installed font family. Use a monospaced one |
 | `[font]` `size` | `13.0` | 8 to 32 |
@@ -187,30 +187,30 @@ line_height = 1.2
 background_opacity = 0.85
 ```
 
-If the file has a mistake, such as an unknown key, a value out of range or a color not written as `"#rrggbb"`, wsterm shows the error above the terminal and keeps the current style. Until you fix the file, the settings window cannot change anything, so that it cannot overwrite your file.
+If the file has a mistake, such as an unknown key, a value out of range or a color not written as `"#rrggbb"`, cabostty shows the error above the terminal and keeps the current style. Until you fix the file, the settings window cannot change anything, so that it cannot overwrite your file.
 
-If the font is not installed, wsterm shows an error and uses Menlo. Japanese characters that the font lacks are drawn with Hiragino Sans.
+If the font is not installed, cabostty shows an error and uses Menlo. Japanese characters that the font lacks are drawn with Hiragino Sans.
 
 ## Updates
 
-When started from `wsterm.app`, wsterm checks [GitHub releases](https://github.com/EgumaYuto/wsterm/releases) when it starts and then every hour. When a newer version is out, it downloads it next to the app in the background and checks its SHA-256 checksum, code signature, bundle ID and version. A failed check is shown as an error, and nothing is replaced.
+When started from `cabostty.app`, cabostty checks [GitHub releases](https://github.com/cabostty/cabostty/releases) when it starts and then every hour. When a newer version is out, it downloads it next to the app in the background and checks its SHA-256 checksum, code signature, bundle ID and version. A failed check is shown as an error, and nothing is replaced.
 
 To check at any other time, click **Update** at the top right of the window. This also works while automatic updates are off. It shows whether you are up to date or a new version is downloading. Full screen hides the title bar and this button.
 
 Once the download is ready, a red dot appears on the button, and the new version is installed when you quit. To update right away, click the button. Your workspaces and Claude Code sessions are restored after the restart, but other programs running in the terminals stop. If Claude Code is running, the button asks you to click a second time.
 
-To turn automatic updates off, uncheck the switch in the **General** tab, or set `auto = false` under `[update]`, then restart wsterm.
+To turn automatic updates off, uncheck the switch in the **General** tab, or set `auto = false` under `[update]`, then restart cabostty.
 
 ## Troubleshooting
 
 | Problem | What to do |
 |---|---|
 | macOS will not open the app | It is not notarized. Allow it in System Settings → Privacy & Security, or install it with Homebrew or the install script |
-| "move wsterm.app to the Applications folder" | Move `wsterm.app` out of the Downloads folder, for example to Applications, and open it again |
-| An error about the configuration file | Fix the mistake it describes in `~/.config/wsterm/config.toml` and save |
+| "move cabostty.app to the Applications folder" | Move `cabostty.app` out of the Downloads folder, for example to Applications, and open it again |
+| An error about the configuration file | Fix the mistake it describes in `~/.config/cabostty/config.toml` and save |
 | "Font not found" | Check the font family name, or pick a font in the settings |
-| Workspaces were not restored | Another copy of wsterm may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken` |
-| A Claude Code session was not resumed | Run `claude --resume` in the pane and pick it from the list. Sessions that ran in wsterm 0.1.5 or earlier were not recorded |
-| A Claude Code pane does not show as an agent | wsterm looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized |
+| Workspaces were not restored | Another copy of cabostty may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken` |
+| A Claude Code session was not resumed | Run `claude --resume` in the pane and pick it from the list. Sessions that ran in cabostty 0.1.5 or earlier were not recorded |
+| A Claude Code pane does not show as an agent | cabostty looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized |
 
 Error messages appear above the terminal. Click one to dismiss it. Errors about the configuration file or the font stay until you fix the cause.

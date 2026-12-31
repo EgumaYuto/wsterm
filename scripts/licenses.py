@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the licenses of the libraries built into wsterm.
+"""Write the licenses of the libraries built into cabostty.
 
 Usage: licenses.py OUTPUT TARGET...
 """
@@ -53,7 +53,7 @@ def main():
     packages = [
         package
         for package in json.loads(cargo("metadata", "--locked", "--format-version", "1"))["packages"]
-        if (package["name"], "v" + package["version"]) in used and package["name"] != "wsterm"
+        if (package["name"], "v" + package["version"]) in used and package["name"] != "cabostty"
     ]
 
     texts = {}  # Many crates share a text, so list each one once.
@@ -71,7 +71,7 @@ def main():
 
     rule = "=" * 80
     with open(output, "w", encoding="utf-8") as out:
-        out.write("wsterm contains the libraries below, under these licenses.\n")
+        out.write("cabostty contains the libraries below, under these licenses.\n")
         out.write("See rust-standard-library.html for the Rust standard library.\n")
         for text, names in texts.items():
             out.write(f"\n{rule}\n" + "\n".join(dict.fromkeys(names)) + f"\n{rule}\n\n{text}\n")

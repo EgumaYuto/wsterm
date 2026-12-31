@@ -62,6 +62,18 @@ impl State {
     }
 }
 
+/// Copies the settings and state from when the app was called wsterm, unless there are new ones already.
+pub fn import_from_wsterm(home: &Path) -> io::Result<()> {
+    for (dir, file) in [(".config", "config.toml"), ("Library/Application Support", "state.json")] {
+        let (old, new) = (home.join(dir).join("wsterm").join(file), home.join(dir).join("cabostty").join(file));
+        if old.exists() && !new.exists() {
+            fs::create_dir_all(new.parent().unwrap())?;
+            fs::copy(old, new)?;
+        }
+    }
+    Ok(())
+}
+
 /// Where state is stored. Only the process holding the lock reads and writes it.
 pub struct Store {
     dir: PathBuf,
@@ -71,10 +83,10 @@ pub struct Store {
 
 impl Store {
     pub fn default_dir() -> Option<PathBuf> {
-        Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/wsterm"))
+        Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/cabostty"))
     }
 
-    /// Returns None if another wsterm is using it.
+    /// Returns None if another cabostty is using it.
     pub fn open(dir: &Path) -> io::Result<Option<Self>> {
         fs::create_dir_all(dir)?;
         let lock = File::create(dir.join("lock"))?;
@@ -128,7 +140,7 @@ mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("wsterm-state-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cabostty-state-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
     }
@@ -174,5 +186,21 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.join("state.json.broken")).unwrap(), "{oops");
         assert_eq!(store.load().unwrap(), State::default());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn imports_from_wsterm_once() {
+        let home = temp("import");
+        import_from_wsterm(&home).unwrap();
+        assert!(!home.exists(), "nothing to import");
+        let (old, new) = (home.join(".config/wsterm"), home.join(".config/cabostty/config.toml"));
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("config.toml"), "a").unwrap();
+        import_from_wsterm(&home).unwrap();
+        assert_eq!(fs::read_to_string(&new).unwrap(), "a");
+        fs::write(&new, "b").unwrap();
+        import_from_wsterm(&home).unwrap();
+        assert_eq!(fs::read_to_string(&new).unwrap(), "b", "new settings must not be overwritten");
+        fs::remove_dir_all(home).unwrap();
     }
 }

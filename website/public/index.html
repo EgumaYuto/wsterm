@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>wsterm: a macOS terminal for Claude Code</title>
+<title>cabostty: a macOS terminal for Claude Code</title>
 <meta name="description" content="A macOS terminal for working alongside Claude Code. See which agents need you, and get your workspaces and sessions back at every launch.">
-<meta property="og:title" content="wsterm">
+<meta property="og:title" content="cabostty">
 <meta property="og:description" content="A macOS terminal for working alongside Claude Code.">
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#fab387">
@@ -116,10 +116,10 @@ footer span { margin-right: auto }
 <body>
 <header>
   <nav class="wrap">
-    <strong><img src="icon.svg" width="40" height="40" alt="">wsterm</strong>
-    <a class="opt" href="https://github.com/EgumaYuto/wsterm/blob/main/docs/usage.md">Guide</a>
+    <strong><img src="icon.svg" width="40" height="40" alt="">cabostty</strong>
+    <a class="opt" href="https://github.com/cabostty/cabostty/blob/main/docs/usage.md">Guide</a>
     <a href="#install">Install</a>
-    <a href="https://github.com/EgumaYuto/wsterm">GitHub</a>
+    <a href="https://github.com/cabostty/cabostty">GitHub</a>
   </nav>
   <div class="wrap intro">
     <div>
@@ -127,9 +127,9 @@ footer span { margin-right: auto }
       <p>Run several agents at once, see which one needs your answer, and pick up where you left off after a restart.</p>
     </div>
     <div>
-      <div class="cmd"><pre tabindex="0">brew tap EgumaYuto/wsterm https://github.com/EgumaYuto/wsterm
-brew install --cask egumayuto/wsterm/wsterm
-open -a wsterm</pre><button type="button" aria-live="polite">Copy</button></div>
+      <div class="cmd"><pre tabindex="0">brew tap cabostty/cabostty https://github.com/cabostty/cabostty
+brew install --cask cabostty/cabostty/cabostty
+open -a cabostty</pre><button type="button" aria-live="polite">Copy</button></div>
       <p class="note">Free and open source. macOS 11 or later, Apple silicon and Intel.</p>
     </div>
   </div>
@@ -138,7 +138,7 @@ open -a wsterm</pre><button type="button" aria-live="polite">Copy</button></div>
 <main>
 <div class="stage">
   <div class="wrap">
-    <div class="app" id="app" role="group" aria-label="Illustration of the wsterm window">
+    <div class="app" id="app" role="group" aria-label="Illustration of the cabostty window">
       <div class="bar"><span class="lights"><i></i><i></i><i></i></span><span id="title"></span><b>Update</b></div>
       <div class="body">
         <div class="side">
@@ -162,7 +162,7 @@ open -a wsterm</pre><button type="button" aria-live="polite">Copy</button></div>
   <div class="wrap status">
     <div>
       <h2>Know which agent is waiting for you</h2>
-      <p>Run <code>claude</code> as usual. wsterm notices it and lists it in the sidebar with its status. Click an agent to jump to it.</p>
+      <p>Run <code>claude</code> as usual. cabostty notices it and lists it in the sidebar with its status. Click an agent to jump to it.</p>
       <p>It adds no hooks and changes no Claude Code settings.</p>
     </div>
     <dl>
@@ -203,32 +203,32 @@ open -a wsterm</pre><button type="button" aria-live="polite">Copy</button></div>
 
 <section id="install">
   <div class="wrap">
-    <h2>Install wsterm</h2>
+    <h2>Install cabostty</h2>
     <div class="ways">
       <div>
         <h3>With Homebrew</h3>
-        <div class="cmd"><pre tabindex="0">brew tap EgumaYuto/wsterm https://github.com/EgumaYuto/wsterm
-brew install --cask egumayuto/wsterm/wsterm
-open -a wsterm</pre><button type="button" aria-live="polite">Copy</button></div>
+        <div class="cmd"><pre tabindex="0">brew tap cabostty/cabostty https://github.com/cabostty/cabostty
+brew install --cask cabostty/cabostty/cabostty
+open -a cabostty</pre><button type="button" aria-live="polite">Copy</button></div>
       </div>
       <div>
         <h3>Without Homebrew</h3>
-        <div class="cmd"><pre tabindex="0">curl -fsSL https://raw.githubusercontent.com/EgumaYuto/wsterm/main/install.sh | sh
-open -a wsterm</pre><button type="button" aria-live="polite">Copy</button></div>
-        <p class="note">The <a href="https://github.com/EgumaYuto/wsterm/blob/main/install.sh">script</a> checks the checksum and signature of the latest release before installing it.</p>
+        <div class="cmd"><pre tabindex="0">curl -fsSL https://raw.githubusercontent.com/cabostty/cabostty/main/install.sh | sh
+open -a cabostty</pre><button type="button" aria-live="polite">Copy</button></div>
+        <p class="note">The <a href="https://github.com/cabostty/cabostty/blob/main/install.sh">script</a> checks the checksum and signature of the latest release before installing it.</p>
       </div>
     </div>
-    <p class="req">You can also download the zip from <a href="https://github.com/EgumaYuto/wsterm/releases">releases</a>. The app is not notarized, so macOS blocks a copy downloaded with a browser until you allow it in System Settings &gt; Privacy &amp; Security.</p>
+    <p class="req">You can also download the zip from <a href="https://github.com/cabostty/cabostty/releases">releases</a>. The app is not notarized, so macOS blocks a copy downloaded with a browser until you allow it in System Settings &gt; Privacy &amp; Security.</p>
   </div>
 </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <span>wsterm, under the <a href="https://github.com/EgumaYuto/wsterm/blob/main/LICENSE">MIT license</a></span>
-    <a href="https://github.com/EgumaYuto/wsterm/blob/main/docs/usage.md">Guide</a>
-    <a href="https://github.com/EgumaYuto/wsterm/releases">Releases</a>
-    <a href="https://github.com/EgumaYuto/wsterm">Source</a>
+    <span>cabostty, under the <a href="https://github.com/cabostty/cabostty/blob/main/LICENSE">MIT license</a></span>
+    <a href="https://github.com/cabostty/cabostty/blob/main/docs/usage.md">Guide</a>
+    <a href="https://github.com/cabostty/cabostty/releases">Releases</a>
+    <a href="https://github.com/cabostty/cabostty">Source</a>
   </div>
 </footer>
 

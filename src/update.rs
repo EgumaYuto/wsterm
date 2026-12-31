@@ -1,7 +1,7 @@
-//! Self-update from GitHub releases. Only works when running from `wsterm.app`.
+//! Self-update from GitHub releases. Only works when running from `cabostty.app`.
 //!
 //! A background thread downloads and verifies a new version next to the app.
-//! Installing is a rename, done when wsterm quits or when the user asks for a restart.
+//! Installing is a rename, done when cabostty quits or when the user asks for a restart.
 
 use std::fs;
 use std::io;
@@ -16,8 +16,8 @@ use serde::Deserialize;
 
 use crate::i18n::t;
 
-const LATEST: &str = "https://api.github.com/repos/EgumaYuto/wsterm/releases/latest";
-const BUNDLE_ID: &str = "io.github.egumayuto.wsterm";
+const LATEST: &str = "https://api.github.com/repos/cabostty/cabostty/releases/latest";
+const BUNDLE_ID: &str = "io.github.cabostty";
 /// Must match the zip that CI builds with `scripts/bundle.sh`.
 const ASSET_SUFFIX: &str = "-macos-universal.zip";
 const INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -108,7 +108,7 @@ impl Updater {
     }
 }
 
-/// `/x/wsterm.app/Contents/MacOS/wsterm` -> `/x/wsterm.app`
+/// `/x/cabostty.app/Contents/MacOS/cabostty` -> `/x/cabostty.app`
 fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let app = exe.ancestors().nth(3)?;
     (app.extension()? == "app" && exe.strip_prefix(app).ok()?.starts_with("Contents/MacOS")).then(|| app.to_owned())
@@ -158,7 +158,7 @@ fn download(app: &Path, version: &str, asset: &Asset) -> Result<Update, String> 
         return Err(t!("error.move_app").into());
     }
     // Stage beside the app: renaming works only within a volume.
-    let staging = app.with_file_name(".wsterm-update");
+    let staging = app.with_file_name(".cabostty-update");
     let result = (|| {
         if staging.exists() {
             fs::remove_dir_all(&staging).map_err(|e| e.to_string())?;
@@ -176,7 +176,7 @@ fn download(app: &Path, version: &str, asset: &Asset) -> Result<Update, String> 
     Ok(Update { version: version.to_owned(), app: app.to_owned(), staging })
 }
 
-/// Verifies the zip and extracts it to `staging/wsterm.app`.
+/// Verifies the zip and extracts it to `staging/cabostty.app`.
 fn unpack(zip: &Path, digest: &str, version: &str, staging: &Path) -> Result<(), String> {
     let sum = run(Command::new("/usr/bin/shasum").args(["-a", "256"]).arg(zip))?;
     let sum = sum.split_whitespace().next().unwrap_or_default();
@@ -184,7 +184,7 @@ fn unpack(zip: &Path, digest: &str, version: &str, staging: &Path) -> Result<(),
         return Err("checksum mismatch".into());
     }
     run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(zip).arg(staging))?;
-    let new = staging.join("wsterm.app");
+    let new = staging.join("cabostty.app");
     run(Command::new("/usr/bin/codesign").args(["--verify", "--strict"]).arg(&new))?;
     for (key, expected) in [("CFBundleIdentifier", BUNDLE_ID), ("CFBundleShortVersionString", version)] {
         let plist = new.join("Contents/Info.plist");
@@ -201,7 +201,7 @@ impl Update {
     pub fn install(&self) -> io::Result<()> {
         let old = self.staging.join("old.app");
         fs::rename(&self.app, &old)?;
-        if let Err(e) = fs::rename(self.staging.join("wsterm.app"), &self.app) {
+        if let Err(e) = fs::rename(self.staging.join("cabostty.app"), &self.app) {
             fs::rename(&old, &self.app)?;
             return Err(e);
         }
@@ -229,9 +229,12 @@ mod tests {
     #[test]
     fn finds_the_bundle() {
         let app = |p: &str| bundle_of(Path::new(p));
-        assert_eq!(app("/Applications/wsterm.app/Contents/MacOS/wsterm"), Some("/Applications/wsterm.app".into()));
-        assert_eq!(app("/src/target/release/wsterm"), None);
-        assert_eq!(app("/x.app/target/release/wsterm"), None);
+        assert_eq!(
+            app("/Applications/cabostty.app/Contents/MacOS/cabostty"),
+            Some("/Applications/cabostty.app".into())
+        );
+        assert_eq!(app("/src/target/release/cabostty"), None);
+        assert_eq!(app("/x.app/target/release/cabostty"), None);
     }
 
     #[test]
@@ -240,7 +243,7 @@ mod tests {
             format!(
                 r#"{{"tag_name":"{tag}","assets":[
                     {{"name":"notes.txt","browser_download_url":"n","digest":null}},
-                    {{"name":"wsterm-macos-universal.zip","browser_download_url":"u","digest":"sha256:0"}}]}}"#
+                    {{"name":"cabostty-macos-universal.zip","browser_download_url":"u","digest":"sha256:0"}}]}}"#
             )
         };
         let version = |tag: &str| pick(&json(tag), "0.9.1").map(|r| r.map(|(v, a)| (v, a.browser_download_url)));
@@ -254,11 +257,11 @@ mod tests {
     /// Builds a signed bundle whose executable is a copy of this test binary.
     fn bundle(app: &Path, version: &str) {
         fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-        fs::copy(std::env::current_exe().unwrap(), app.join("Contents/MacOS/wsterm")).unwrap();
+        fs::copy(std::env::current_exe().unwrap(), app.join("Contents/MacOS/cabostty")).unwrap();
         let plist = format!(
             r#"<?xml version="1.0"?><plist version="1.0"><dict>
             <key>CFBundleIdentifier</key><string>{BUNDLE_ID}</string>
-            <key>CFBundleExecutable</key><string>wsterm</string>
+            <key>CFBundleExecutable</key><string>cabostty</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>{version}</string></dict></plist>"#
         );
@@ -268,14 +271,14 @@ mod tests {
 
     #[test]
     fn verifies_and_installs() {
-        let dir = std::env::temp_dir().join(format!("wsterm-update-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cabostty-update-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let (app, staging, zip) = (dir.join("wsterm.app"), dir.join(".wsterm-update"), dir.join("new.zip"));
+        let (app, staging, zip) = (dir.join("cabostty.app"), dir.join(".cabostty-update"), dir.join("new.zip"));
         bundle(&app, "1.0.0");
-        bundle(&dir.join("build/wsterm.app"), "1.1.0");
+        bundle(&dir.join("build/cabostty.app"), "1.1.0");
         run(Command::new("/usr/bin/ditto")
             .args(["-c", "-k", "--keepParent"])
-            .arg(dir.join("build/wsterm.app"))
+            .arg(dir.join("build/cabostty.app"))
             .arg(&zip))
         .unwrap();
         fs::create_dir(&staging).unwrap();
@@ -283,7 +286,7 @@ mod tests {
         let digest = format!("sha256:{}", &sum[..64]);
 
         assert_eq!(unpack(&zip, "sha256:00", "1.1.0", &staging).unwrap_err(), "checksum mismatch");
-        assert!(!staging.join("wsterm.app").exists(), "nothing is extracted before the checksum matches");
+        assert!(!staging.join("cabostty.app").exists(), "nothing is extracted before the checksum matches");
         assert!(unpack(&zip, &digest, "1.2.0", &staging).unwrap_err().contains("expected 1.2.0"));
         unpack(&zip, &digest, "1.1.0", &staging).unwrap();
 
@@ -294,7 +297,7 @@ mod tests {
         // With nothing staged, a failed install must leave the app in place.
         fs::create_dir(&staging).unwrap();
         assert!(update.install().is_err());
-        assert!(app.join("Contents/MacOS/wsterm").exists());
+        assert!(app.join("Contents/MacOS/cabostty").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -1,4 +1,4 @@
-//! Appearance settings (`~/.config/wsterm/config.toml`).
+//! Appearance settings (`~/.config/cabostty/config.toml`).
 
 use std::fs;
 use std::io::{self, Write};
@@ -171,7 +171,7 @@ pub fn parse(text: &str) -> Result<Style, String> {
 }
 
 fn path() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("HOME")?).join(".config/wsterm/config.toml"))
+    Some(PathBuf::from(std::env::var_os("HOME")?).join(".config/cabostty/config.toml"))
 }
 
 /// Contents of the configuration file. Empty (all defaults) if there is none.

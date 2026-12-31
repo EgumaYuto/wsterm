@@ -70,7 +70,7 @@ pub struct App {
     unsaved_style: bool,
     /// Offset from the configured font size (⌘+ / ⌘-).
     zoom: f32,
-    /// None if another wsterm is using the state; then nothing is restored or saved.
+    /// None if another cabostty is using the state; then nothing is restored or saved.
     store: Option<Store>,
     /// None if this instance cannot update the app.
     updater: Option<Updater>,
@@ -823,10 +823,10 @@ impl App {
     }
 }
 
-/// Where the first workspace opens when there is nothing to restore: `~/.wsterm/ws`, created if missing.
+/// Where the first workspace opens when there is nothing to restore: `~/.cabostty/ws`, created if missing.
 fn first_dir() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
-    let dir = home.join(".wsterm/ws");
+    let dir = home.join(".cabostty/ws");
     Some(if std::fs::create_dir_all(&dir).is_ok() { dir } else { home })
 }
 

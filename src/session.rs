@@ -89,7 +89,7 @@ impl Session {
             env: HashMap::from([
                 ("TERM".into(), "xterm-256color".into()),
                 ("COLORTERM".into(), "truecolor".into()),
-                ("TERM_PROGRAM".into(), "wsterm".into()),
+                ("TERM_PROGRAM".into(), "cabostty".into()),
             ]),
             ..Default::default()
         };
@@ -150,7 +150,7 @@ mod tests {
     /// Runs a real shell and checks output, cwd, and detection of claude starting and stopping.
     #[test]
     fn shell_round_trip_and_agent_detection() {
-        let dir = std::env::temp_dir().join(format!("wsterm-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cabostty-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         // Symlink instead of copying: macOS kills copied system binaries.
