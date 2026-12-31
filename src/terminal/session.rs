@@ -5,13 +5,15 @@ use std::collections::HashMap;
 use std::ffi::CStr;
 use std::fs::File;
 use std::io;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
-use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
+use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, State};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{Config, Term};
@@ -80,6 +82,11 @@ pub struct Session {
     pub tty: Option<u32>,
     pty: EventLoopSender,
     master: File,
+    /// Ends with the event loop, which owns the PTY and with it `pty_fd`.
+    reader: Option<JoinHandle<(EventLoop<tty::Pty, Proxy>, State)>>,
+    pty_fd: RawFd,
+    /// The process started in the terminal, which leads a process group.
+    pid: i32,
 }
 
 /// Device number of the terminal that programs see on the other side of `master`.
@@ -115,14 +122,15 @@ impl Session {
             ..Default::default()
         };
         let pty = tty::new(&options, size.into(), id)?;
+        let (pty_fd, pid) = (pty.file().as_raw_fd(), pty.child().id() as i32);
         let master = pty.file().try_clone()?;
         let config = Config { scrolling_history: 10_000, ..Default::default() };
         let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy.clone())));
         let event_loop = EventLoop::new(term.clone(), proxy.clone(), pty, false, false)?;
         let sender = event_loop.channel();
         let _ = proxy.pty.set(sender.clone());
-        event_loop.spawn();
-        Ok(Self { term, size, tty: tty_of(&master), pty: sender, master })
+        let reader = Some(event_loop.spawn());
+        Ok(Self { term, size, tty: tty_of(&master), pty: sender, master, reader, pty_fd, pid })
     }
 
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
@@ -148,9 +156,41 @@ impl Session {
     }
 }
 
+/// Whether a child process ended, or was already waited for. Leaves it to be waited for.
+fn has_ended(pid: i32) -> bool {
+    // SAFETY: siginfo_t is plain data, and waitid writes only to it.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        let options = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, options) != 0 || info.si_pid == pid
+    }
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
         let _ = self.pty.send(Msg::Shutdown);
+        let (Some(reader), fd, pid) = (self.reader.take(), self.pty_fd, self.pid) else { return };
+        // Dropping the PTY waits for its process, and only then closes the terminal. That can take forever:
+        // a process that exits first waits for its output to be read, which nobody does any more.
+        // So close the terminal before.
+        std::thread::spawn(move || {
+            let Ok((event_loop, _)) = reader.join() else { return };
+            if let Ok(null) = File::open("/dev/null") {
+                // SAFETY: event_loop still owns fd, which stays valid but no longer refers to the terminal.
+                unsafe { libc::dup2(null.as_raw_fd(), fd) };
+            }
+            // `login` outlives a hangup while it starts the shell, and a shell that opens the closed terminal
+            // hangs until it gets a signal. So repeat the hangup, but not forever: a program may ignore it.
+            for _ in 0..20 {
+                if has_ended(pid) {
+                    break;
+                }
+                // SAFETY: the process was not waited for yet, so no other group can have this ID.
+                unsafe { libc::kill(-pid, libc::SIGHUP) };
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            drop(event_loop);
+        });
     }
 }
 
@@ -158,7 +198,8 @@ impl Drop for Session {
 mod tests {
     use super::*;
     use crate::process;
-    use std::time::{Duration, Instant};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
 
     fn wait(what: &str, mut ok: impl FnMut() -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
@@ -178,8 +219,7 @@ mod tests {
         std::os::unix::fs::symlink("/bin/sleep", dir.join("claude")).unwrap();
 
         let (tx, _rx) = mpsc::channel();
-        let size = Size { cols: 80, rows: 24, cell_w: 8, cell_h: 16 };
-        let s = Session::spawn(1, None, Some(dir.clone()), size, tx, Arc::new(|| {})).unwrap();
+        let s = Session::spawn(1, None, Some(dir.clone()), SIZE, tx, Arc::new(|| {})).unwrap();
 
         let claude = || s.foreground_pid().and_then(process::argv).is_some_and(|a| process::is_claude(&a));
         let screen = || {
@@ -198,5 +238,89 @@ mod tests {
 
         drop(s);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    const SIZE: Size = Size { cols: 80, rows: 24, cell_w: 8, cell_h: 16 };
+
+    /// Runs like the default shell, but without the configuration of the user.
+    const LOGIN: &str = "exec /usr/bin/login -flpq \"$USER\" /bin/zsh -f";
+
+    /// A temporary directory with programs to run instead of the default shell.
+    struct Dir(PathBuf);
+
+    impl Dir {
+        /// `test` must be unique, because tests run at the same time.
+        fn new(test: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("cabostty-{test}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn script(&self, name: &str, script: &str) -> PathBuf {
+            let path = self.0.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        }
+
+        fn open(&self, shell: &Path) -> Session {
+            let (tx, _) = mpsc::channel();
+            Session::spawn(1, Some(shell), Some(self.0.clone()), SIZE, tx, Arc::new(|| {})).unwrap()
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Whether a process is left in a process group.
+    fn is_left(group: i32) -> bool {
+        // SAFETY: signal 0 only checks that the group has a process.
+        unsafe { libc::kill(-group, 0) == 0 }
+    }
+
+    /// Closes sessions while `login` and the shell are still starting.
+    #[test]
+    fn no_process_is_left_after_closing_quickly() {
+        let dir = Dir::new("close");
+        let shells = [dir.script("login", LOGIN), dir.script("shell", "exec /bin/zsh -f")];
+        let mut groups = vec![];
+        for ms in [5, 10, 15, 20, 30, 50] {
+            for shell in shells.iter().cycle().take(8) {
+                let s = dir.open(shell);
+                std::thread::sleep(Duration::from_millis(ms));
+                groups.push(s.pid);
+                let start = Instant::now();
+                drop(s);
+                assert!(start.elapsed() < Duration::from_secs(1), "closing blocks");
+            }
+        }
+        wait("the processes ended", || !groups.iter().any(|&group| is_left(group)));
+    }
+
+    /// The output that nobody reads any more must not keep the shell from exiting.
+    #[test]
+    fn no_process_is_left_after_closing_during_output() {
+        let dir = Dir::new("output");
+        let s = dir.open(&dir.script("login", LOGIN));
+        s.write(&b"/usr/bin/yes & touch ready\r"[..]);
+        wait("the output started", || dir.0.join("ready").exists());
+        std::thread::sleep(Duration::from_millis(200));
+        let groups = [s.pid, s.foreground_pid().unwrap()];
+        assert_ne!(groups[0], groups[1], "the shell has its own group");
+        drop(s);
+        wait("the processes ended", || !groups.iter().any(|&group| is_left(group)));
+    }
+
+    #[test]
+    fn closing_sends_a_hangup() {
+        let dir = Dir::new("hangup");
+        let script = "trap 'touch hangup; exit' HUP\ntouch ready\nwhile :; do sleep 0.1; done";
+        let s = dir.open(&dir.script("shell", script));
+        wait("the program started", || dir.0.join("ready").exists());
+        drop(s);
+        wait("the hangup", || dir.0.join("hangup").exists());
     }
 }
