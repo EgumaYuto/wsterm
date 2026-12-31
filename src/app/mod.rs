@@ -2,10 +2,11 @@
 
 mod command;
 mod config;
+mod restore;
 mod updates;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -16,12 +17,12 @@ use eframe::egui::{self, Color32, Key, RichText, Sense, Ui, vec2};
 
 use self::command::{Command, Target};
 use self::config::Config;
+use self::restore::{Storage, first_dir};
 use self::updates::Updates;
 use crate::i18n::t;
 use crate::model::{Model, Status, TermId, Workspace};
 use crate::process;
 use crate::session::{Session, Size};
-use crate::state::{State, Store};
 use crate::style;
 use crate::terminal::colors;
 use crate::ui::title_bar::{title_bar, update_button};
@@ -61,8 +62,7 @@ pub struct App {
     config: Config,
     /// Offset from the configured font size (⌘+ / ⌘-).
     zoom: f32,
-    /// None if another cabostty is using the state; then nothing is restored or saved.
-    store: Option<Store>,
+    storage: Storage,
     updates: Updates,
 }
 
@@ -92,12 +92,12 @@ impl App {
             error: None,
             config,
             zoom: 0.0,
-            store: None,
+            storage: Storage::default(),
             updates: Updates::new(None),
         };
         app.restore(ctx);
         // Only the instance that owns the state updates, so that two never replace the app at once.
-        if app.store.is_some() {
+        if app.storage.owned() {
             let wake = ctx.clone();
             app.updates = Updates::new(Updater::start(app.config.style.update.auto, move || wake.request_repaint()));
         }
@@ -115,82 +115,6 @@ impl App {
     fn zoom_by(&mut self, step: f32) {
         self.zoom = self.font_size() + step - self.config.style.font.size;
         self.zoom = self.font_size() - self.config.style.font.size;
-    }
-
-    /// Reopens the previous workspaces. Shells start fresh, and Claude Code resumes its sessions.
-    fn restore(&mut self, ctx: &egui::Context) {
-        let state = match self.paths.home.as_deref().map(|home| Store::open(&Store::dir_in(home))) {
-            Some(Ok(Some(store))) => self.store.insert(store).load(),
-            Some(Err(e)) => Err(e),
-            Some(Ok(None)) | None => return,
-        };
-        let state = state.unwrap_or_else(|e| {
-            self.error = Some(t!("error.restore", error = e));
-            State::default()
-        });
-        self.zoom = state.zoom;
-        let mut active = None;
-        for (i, saved) in state.workspaces.into_iter().enumerate() {
-            let mut opened = Vec::new();
-            let mut widths = Vec::new();
-            for pane in saved.panes {
-                let exists = pane.cwd.as_ref().is_some_and(|d| d.is_dir());
-                // If the directory is gone, use its closest remaining parent.
-                let cwd = pane.cwd.and_then(|d| d.ancestors().find(|p| p.is_dir()).map(PathBuf::from));
-                if let Some(id) = self.open(ctx, cwd, opened.is_empty()) {
-                    self.model.rename_agent(id, pane.agent_name.as_deref().unwrap_or_default());
-                    opened.push(id);
-                    widths.push((id, pane.width));
-                    // Claude Code finds a session only from the directory it belongs to.
-                    if self.config.style.claude.resume && exists {
-                        self.resume(id, pane.session);
-                    }
-                }
-            }
-            // Opening a pane halves the one before it, so set the widths once all are open.
-            for (id, width) in widths {
-                if let Some(pane) = self.model.pane_mut(id)
-                    && width.is_finite()
-                    && width > 0.0
-                {
-                    pane.width = width;
-                }
-            }
-            let Some(&id) = opened.get(saved.active).or(opened.last()) else { continue };
-            self.model.focus(id);
-            let ws = &mut self.model.workspaces[self.model.active];
-            ws.name = saved.name;
-            if let Some(dir) = &ws.panes[ws.active].cwd {
-                ws.auto_name = process::auto_name(dir);
-            }
-            if i == state.active {
-                active = Some(self.model.active);
-            }
-        }
-        self.model.select(active.unwrap_or(0));
-    }
-
-    /// Types the command into the shell, so that aliases work and the shell remains after Claude Code exits.
-    fn resume(&mut self, id: TermId, session: Option<String>) {
-        let command = self.paths.claude.as_deref().zip(session.as_deref());
-        let Some(command) = command.and_then(|(dir, id)| process::resume_command_in(dir, id)) else { return };
-        if let (Some(pane), Some(s)) = (self.model.pane_mut(id), self.sessions.get(&id)) {
-            s.write(format!("{command}\r").into_bytes());
-            pane.session = session;
-            pane.resuming = Some(Instant::now());
-        }
-    }
-
-    fn save(&mut self) {
-        // Keep the previous state if we are empty only because no shell could start.
-        if self.model.workspaces.is_empty() && self.error.is_some() {
-            return;
-        }
-        if let Some(store) = &mut self.store
-            && let Err(e) = store.save(State::capture(&self.model, self.zoom))
-        {
-            self.error = Some(t!("error.save", error = e));
-        }
     }
 
     fn open(&mut self, ctx: &egui::Context, cwd: Option<PathBuf>, new_workspace: bool) -> Option<TermId> {
@@ -636,12 +560,6 @@ impl Sidebar<'_> {
     }
 }
 
-/// Where the first workspace opens when there is nothing to restore: `~/.cabostty/ws`, created if missing.
-fn first_dir(home: &Path) -> PathBuf {
-    let dir = home.join(".cabostty/ws");
-    if std::fs::create_dir_all(&dir).is_ok() { dir } else { home.to_owned() }
-}
-
 /// Dot color and text for what an agent is doing.
 fn status_look(status: Option<Status>, colors: &style::Colors) -> (Color32, &'static str) {
     match status {
@@ -777,8 +695,10 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::{State, Store};
     use crate::update::{self, Update};
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape, pos2};
+    use std::path::Path;
 
     const CMD: Modifiers = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
     const SHIFT_CMD: Modifiers = Modifiers { shift: true, ..CMD };
@@ -1344,6 +1264,26 @@ mod tests {
         assert_eq!(State::capture(&h.app.model, h.app.zoom), before);
         assert_eq!(h.app.sessions.len(), 5);
         assert_eq!(h.app.error, None);
+    }
+
+    #[test]
+    fn a_second_instance_neither_restores_nor_saves() {
+        let mut first = Harness::new("second");
+        first.rename("first");
+        first.poll();
+        let file = Store::dir_in(&first.home.0).join("state.json");
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(saved.contains("first"));
+
+        let ctx = egui::Context::default();
+        let paths = Paths { home: Some(first.home.0.clone()), claude: None };
+        let mut second = App::start(&ctx, paths);
+        assert!(first.app.storage.owned() && !second.storage.owned());
+        assert_eq!(second.model.workspaces.iter().map(|w| w.name.as_deref()).collect::<Vec<_>>(), [None]);
+        second.zoom_by(1.0);
+        second.save();
+        assert_eq!(second.error, None);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
     }
 
     #[test]

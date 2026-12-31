@@ -30,6 +30,7 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/input.rs`: converts keys and pasted text to bytes
 - `src/app/command.rs`: actions of the user as `Command`, and the shortcuts for them
 - `src/app/config.rs`: reads, applies and saves the configuration, and shows the settings window
+- `src/app/restore.rs`: saves the workspaces, and reopens them and resumes Claude Code at the next start
 - `src/app/updates.rs`: follows the check and download of a new release, and installs it on exit
 - `src/ui/theme.rs`: colors of egui widgets from the configured ones
 - `src/app/mod.rs`: sidebar, panes, running commands, renaming and process polling (every 700 ms)
