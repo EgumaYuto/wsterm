@@ -18,8 +18,10 @@ use crate::session::{Session, Size};
 use crate::settings::{self, Settings};
 use crate::state::{State, Store};
 use crate::style::{self, Style};
+use crate::terminal::{colors, fonts};
+use crate::ui::title_bar::title_bar;
 use crate::update::{self, Update, Updater};
-use crate::view::{self, TermView};
+use crate::view::TermView;
 
 const POLL: Duration = Duration::from_millis(700);
 
@@ -170,7 +172,7 @@ impl App {
 
     fn apply_style(&mut self, ctx: &egui::Context, style: Style, load_fonts: bool) {
         i18n::set(style.general.language);
-        self.config_error = if load_fonts { view::install_fonts(ctx, &style.font.family).err() } else { None };
+        self.config_error = if load_fonts { fonts::install_fonts(ctx, &style.font.family).err() } else { None };
         let c = &style.colors;
         let light = c.sidebar.intensity() > 0.5;
         let (theme, mut visuals) = if light {
@@ -445,7 +447,7 @@ impl App {
                 TermEvent::ClipboardStore(_, text) => ctx.copy_text(text),
                 TermEvent::ColorRequest(index, format) => {
                     if let Some(s) = self.sessions.get(&id) {
-                        let c = view::indexed(index, s.term.lock().colors(), &self.style.colors);
+                        let c = colors::indexed(index, s.term.lock().colors(), &self.style.colors);
                         s.write(format(Rgb { r: c.r(), g: c.g(), b: c.b() }).into_bytes());
                     }
                 }
@@ -918,7 +920,7 @@ impl App {
         self.cancel_stale_rename(ui.ctx());
         let title = self.model.workspaces.get(self.model.active).map_or_else(String::new, |ws| ws.label().to_owned());
         let fill = ui.visuals().panel_fill;
-        view::title_bar(ui, &title, fill, self.style.colors.muted, |ui| self.update_button(ui));
+        title_bar(ui, &title, fill, self.style.colors.muted, |ui| self.update_button(ui));
         self.settings_window(&ui.ctx().clone());
         // When the configured width changes, forget the width set by dragging.
         let width = self.style.layout.sidebar_width;

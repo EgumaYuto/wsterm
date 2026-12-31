@@ -9,7 +9,9 @@ mod session;
 mod settings;
 mod state;
 mod style;
+mod terminal;
 mod themes;
+mod ui;
 mod update;
 mod view;
 
