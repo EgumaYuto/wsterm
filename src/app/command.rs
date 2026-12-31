@@ -31,6 +31,10 @@ pub enum Command {
     OpenDirectory(Destination),
     /// Adds a section inside this one, or outside any, and starts naming it.
     NewSection(Option<SectionId>),
+    /// Hides what is in a section, or shows it again.
+    ToggleSection(SectionId),
+    /// Removes a section, and moves its tabs and sections up one level.
+    DeleteSection(SectionId),
     /// Opens a terminal next to the active pane, in the same directory.
     Split,
     /// Closes the active pane.

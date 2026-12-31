@@ -138,6 +138,8 @@ pub struct Section {
     pub name: String,
     /// The section that holds this one. Following the parents always ends, see `nest_section`.
     pub parent: Option<SectionId>,
+    /// The sidebar hides what is in it.
+    pub collapsed: bool,
 }
 
 /// A row of the tree of sections and tabs.
@@ -174,26 +176,44 @@ impl Model {
         self.next_tab += 1;
         let (auto_name, panes) = (auto_name.to_owned(), vec![Pane::new(id)]);
         self.tabs.push(Tab { id: self.next_tab, name: None, auto_name, panes, active: 0, section });
+        self.sort_tabs();
+        self.focus(id);
+    }
+
+    /// Puts the tabs in the order of `tree`. The active tab stays active.
+    fn sort_tabs(&mut self) {
+        let active = self.active_term();
         let shown = self.tree().into_iter().filter_map(|(_, item)| match item {
             Item::Tab(_, tab) => Some(tab.id),
             Item::Section(_) => None,
         });
         let shown: Vec<_> = shown.collect();
         self.tabs.sort_by_key(|tab| shown.iter().position(|&id| id == tab.id));
-        self.focus(id);
+        if let Some(id) = active {
+            self.focus(id);
+        }
     }
 
     /// All sections and tabs from top to bottom, with their depth. At each level, sections come first.
     pub fn tree(&self) -> Vec<(usize, Item<'_>)> {
         let mut items = Vec::new();
-        self.list(None, 0, &mut items);
+        self.list(None, 0, true, &mut items);
         items
     }
 
-    fn list<'a>(&'a self, parent: Option<SectionId>, depth: usize, items: &mut Vec<(usize, Item<'a>)>) {
+    /// Like `tree`, but without what is in collapsed sections.
+    pub fn visible_tree(&self) -> Vec<(usize, Item<'_>)> {
+        let mut items = Vec::new();
+        self.list(None, 0, false, &mut items);
+        items
+    }
+
+    fn list<'a>(&'a self, parent: Option<SectionId>, depth: usize, all: bool, items: &mut Vec<(usize, Item<'a>)>) {
         for section in self.sections.iter().filter(|s| s.parent == parent) {
             items.push((depth, Item::Section(section)));
-            self.list(Some(section.id), depth + 1, items);
+            if all || !section.collapsed {
+                self.list(Some(section.id), depth + 1, all, items);
+            }
         }
         let tabs = self.tabs.iter().enumerate().filter(|(_, tab)| tab.section == parent);
         items.extend(tabs.map(|(i, tab)| (depth, Item::Tab(i, tab))));
@@ -202,7 +222,7 @@ impl Model {
     /// Adds an empty section after the others with the same parent.
     pub fn add_section(&mut self, parent: Option<SectionId>, name: &str) -> SectionId {
         self.next_section += 1;
-        self.sections.push(Section { id: self.next_section, name: name.to_owned(), parent });
+        self.sections.push(Section { id: self.next_section, name: name.to_owned(), parent, collapsed: false });
         self.next_section
     }
 
@@ -213,16 +233,61 @@ impl Model {
     /// Puts an outermost section inside another one. Does nothing if that would form a loop.
     /// The sections must have no tabs yet, because this does not sort them.
     pub fn nest_section(&mut self, id: SectionId, parent: SectionId) {
-        let mut above = Some(parent);
-        while let Some(at) = above {
-            if at == id {
-                return;
-            }
-            above = self.section(at).and_then(|s| s.parent);
+        if self.is_within(Some(parent), id) {
+            return;
         }
         if let Some(section) = self.sections.iter_mut().find(|s| s.id == id) {
             section.parent = Some(parent);
         }
+    }
+
+    /// Whether `inner` is this section or somewhere inside it.
+    fn is_within(&self, mut inner: Option<SectionId>, id: SectionId) -> bool {
+        while let Some(at) = inner {
+            if at == id {
+                return true;
+            }
+            inner = self.section(at).and_then(|s| s.parent);
+        }
+        false
+    }
+
+    /// Whether the active tab is in this section, at any depth.
+    pub fn holds_active(&self, id: SectionId) -> bool {
+        self.is_within(self.active_section(), id)
+    }
+
+    pub fn toggle_section(&mut self, id: SectionId) {
+        if let Some(section) = self.sections.iter_mut().find(|s| s.id == id) {
+            section.collapsed = !section.collapsed;
+        }
+    }
+
+    /// Expands this section and those around it, so that the sidebar shows what is directly in it.
+    pub fn expand_to(&mut self, mut id: Option<SectionId>) {
+        while let Some(section) = self.sections.iter_mut().find(|s| Some(s.id) == id) {
+            section.collapsed = false;
+            id = section.parent;
+        }
+    }
+
+    /// Removes a section. Its sections take its place, and its tabs move to the section around it.
+    pub fn delete_section(&mut self, id: SectionId) {
+        let Some(section) = self.section(id) else { return };
+        let parent = section.parent;
+        let (mut inside, mut sections): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.sections).into_iter().partition(|s| s.parent == Some(id));
+        for section in &mut inside {
+            section.parent = parent;
+        }
+        if let Some(at) = sections.iter().position(|s| s.id == id) {
+            sections.splice(at..=at, inside);
+        }
+        self.sections = sections;
+        for tab in self.tabs.iter_mut().filter(|tab| tab.section == Some(id)) {
+            tab.section = parent;
+        }
+        self.sort_tabs();
     }
 
     /// An empty name keeps the previous one.
@@ -473,6 +538,54 @@ mod tests {
         m.close(5);
         assert_eq!(m.active_term(), Some(1));
         assert_eq!(tree(&m), ["work", " api", " web", " 2", "empty", "1", "4"], "empty sections stay");
+    }
+
+    #[test]
+    fn collapsing_hides_rows_but_keeps_the_order_of_the_tabs() {
+        let mut m = Model::default();
+        let work = m.add_section(None, "work");
+        let api = m.add_section(Some(work), "api");
+        m.open_in_new_tab(1, "a", None);
+        m.open_in_new_tab(2, "a", Some(work));
+        m.open_in_new_tab(3, "a", Some(api));
+        let all = tree(&m);
+        let visible = |m: &Model| m.visible_tree().len();
+        assert_eq!(visible(&m), all.len());
+        m.toggle_section(api);
+        assert_eq!(visible(&m), 4);
+        m.toggle_section(work);
+        assert_eq!(visible(&m), 2);
+        assert_eq!((tree(&m), ids(&m)), (all, vec![vec![3], vec![2], vec![1]]));
+        assert!(m.holds_active(work) && m.holds_active(api));
+        m.cycle(1);
+        assert_eq!(m.active_term(), Some(2));
+        assert!(m.holds_active(work) && !m.holds_active(api));
+
+        m.expand_to(Some(work));
+        assert_eq!(visible(&m), 4, "what is in api stays hidden");
+        m.toggle_section(work);
+        m.expand_to(Some(api));
+        assert_eq!(visible(&m), 5);
+    }
+
+    #[test]
+    fn deleting_a_section_moves_its_contents_up() {
+        let mut m = Model::default();
+        let outer = m.add_section(None, "outer");
+        let [a, b] = ["a", "b"].map(|name| m.add_section(Some(outer), name));
+        let inner = m.add_section(Some(a), "inner");
+        m.add_section(Some(inner), "deep");
+        for (id, section) in [(1, Some(inner)), (2, Some(a)), (3, Some(b)), (4, Some(outer)), (5, None)] {
+            m.open_in_new_tab(id, "a", section);
+        }
+        m.focus(2);
+        m.delete_section(a);
+        assert_eq!(tree(&m), ["outer", " inner", "  deep", "  1", " b", "  3", " 2", " 4", "5"]);
+        assert_eq!(ids(&m), [[1], [3], [2], [4], [5]]);
+        assert_eq!(m.active_term(), Some(2), "its index changed");
+        m.delete_section(outer);
+        assert_eq!(tree(&m), ["inner", " deep", " 1", "b", " 3", "2", "4", "5"]);
+        assert_eq!((m.active_term(), m.active_section()), (Some(2), None));
     }
 
     #[test]

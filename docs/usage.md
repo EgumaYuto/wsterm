@@ -48,11 +48,17 @@ With many tabs, you can group them into sections. The sidebar shows sections and
 | Add a section | Click the folder with a plus at the top of the sidebar |
 | Add a section inside another one | Point at the section and click the folder with a plus |
 | Open a new tab in a section | Point at the section and click `+` |
+| Collapse or expand a section | Click it |
 | Rename a section | Double-click it |
+| Delete a section | Point at it and click × |
 
 A new section starts with its name being edited. Type a name and press Enter, or press Esc to keep the default one. Sections can be nested to any depth, and stay when they have no tabs.
 
 A new tab goes to the end of its section. ⌘T and ⌘O open it in the section of the active tab, or outside any section if that tab is in none. The buttons at the top of the sidebar, and background sessions of Claude Code, always open outside any section.
+
+A collapsed section hides its tabs and sections, and everything in them keeps running. While the active tab is hidden, the collapsed section that holds it is highlighted. The "Agents" list still shows every agent. Adding a section inside a collapsed one, or renaming a hidden tab with ⌘R, expands what is needed to show the name being edited.
+
+Deleting a section moves its tabs and sections up one level. It closes no tab and stops nothing, so cabostty does not ask first.
 
 ### Working with Claude Code
 
@@ -111,7 +117,7 @@ Agents are listed by their tab's name. To give one its own name, press ⇧⌘R w
 | Go to the next or previous pane | ⌘] / ⌘[, or ⌥⌘→ / ⌥⌘← |
 | Go to a pane | Click it |
 
-The numbers and the next or previous tab follow the order in the sidebar, from top to bottom, whatever the section.
+The numbers and the next or previous tab follow the order in the sidebar, from top to bottom, whatever the section. Tabs in collapsed sections count too, so collapsing one does not change the numbers.
 
 Drag the line between two panes to change their widths. Double-click it to make all panes the same width.
 
@@ -163,7 +169,7 @@ If `LANG` is not set, as when cabostty is opened from the Finder, it is set to `
 When you quit and open cabostty again, it restores:
 
 - the tabs, their order and which one was active
-- sections, their names and how they are nested, including empty ones
+- sections, their names and how they are nested, including empty ones, and which ones are collapsed
 - the panes in each tab, their widths and which one was active
 - tab names and agent names you set
 - each pane's working directory (if a directory no longer exists, its closest existing parent)

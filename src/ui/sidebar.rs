@@ -8,7 +8,7 @@ use crate::i18n::t;
 use crate::model::{Item, Model, Place, Section, Status, Tab};
 use crate::style::Colors;
 
-/// How far a level of the tree is moved to the right. Lines up with the name of the section above.
+/// How far a level of the tree is moved to the right. Lines up with the folder of the section above.
 const INDENT: f32 = 14.0;
 
 /// A name being typed in the sidebar.
@@ -67,10 +67,18 @@ impl<'a> Sidebar<'a> {
         });
         ui.add_space(4.0);
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        // Collapsing a section at the end of a long list would scroll the list, and move the section away from
+        // the second click of a double click. Keep the height until that click can no longer come.
+        let height_id = ui.scope_id().with("list height");
+        let height = ui.data(|d| d.get_temp::<f32>(height_id)).filter(|_| {
+            let delay = ui.options(|o| o.input_options.max_double_click_delay);
+            f64::from(ui.input(|i| i.pointer.time_since_last_click())) < delay
+        });
+        let list = egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.set_min_height(height.unwrap_or_default());
             // Deep levels share an indent, so that names keep some room.
             let limit = ui.available_width() / 2.0;
-            for (depth, item) in self.model.tree() {
+            for (depth, item) in self.model.visible_tree() {
                 let mut area = ui.available_rect_before_wrap();
                 area.min.x += (depth as f32 * INDENT).min(limit);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| match item {
@@ -84,6 +92,7 @@ impl<'a> Sidebar<'a> {
             self.agents(ui);
             self.others(ui);
         });
+        ui.data_mut(|d| d.insert_temp(height_id, list.content_size.y));
         self.commands
     }
 
@@ -92,12 +101,15 @@ impl<'a> Sidebar<'a> {
         if self.rename_field(ui, target) {
             return;
         }
-        let mark = Some((Mark::Section, self.colors.muted));
-        let r = row(ui, false, mark, RichText::new(&section.name), None, Sense::click());
+        let collapsed = section.collapsed;
+        let mark = Some((Mark::Section { collapsed }, self.colors.muted));
+        // Stands in for the row of the active tab. Only the outermost collapsed section shows.
+        let active = collapsed && self.model.holds_active(section.id);
+        let r = row(ui, active, mark, RichText::new(&section.name), None, Sense::click());
         if ui.rect_contains_pointer(r.rect) {
             let foreground = self.colors.foreground;
             let color = |r: &egui::Response| if r.hovered() { foreground } else { self.colors.muted };
-            let button = self.row_button(ui, r.rect, 0, ("new tab", target));
+            let button = self.row_button(ui, r.rect, 1, ("new tab", target));
             let stroke = Stroke::new(1.3, color(&button));
             let center = button.rect.center();
             ui.painter().line_segment([center - vec2(4.0, 0.0), center + vec2(4.0, 0.0)], stroke);
@@ -105,13 +117,21 @@ impl<'a> Sidebar<'a> {
             if button.on_hover_text(t!("sidebar.new_tab_inside")).clicked() {
                 self.commands.push(Command::Open(Destination::In(Some(section.id))));
             }
-            let button = self.row_button(ui, r.rect, 1, ("new section", target));
+            let button = self.row_button(ui, r.rect, 2, ("new section", target));
             new_section_icon(ui.painter(), button.rect.center(), color(&button));
             if button.on_hover_text(t!("sidebar.new_section_inside")).clicked() {
                 self.commands.push(Command::NewSection(Some(section.id)));
             }
         }
-        if r.on_hover_text(t!("sidebar.rename_section")).double_clicked() {
+        if self.close_button(ui, r.rect, target) {
+            self.commands.push(Command::DeleteSection(section.id));
+        }
+        let r = r.on_hover_text(t!("sidebar.toggle_section"));
+        // The second click of a double click undoes the first one.
+        if r.clicked() {
+            self.commands.push(Command::ToggleSection(section.id));
+        }
+        if r.double_clicked() {
             self.commands.push(Command::StartRename(target));
         }
     }
@@ -244,6 +264,8 @@ impl<'a> Sidebar<'a> {
     }
 
     /// Shows × at the right end of a row under the pointer, and returns true when it is clicked.
+    /// Right after a section was deleted, clicks do nothing: another row has moved under the pointer,
+    /// and the second click of a double click must not close it.
     fn close_button(&self, ui: &mut Ui, row: egui::Rect, target: Target) -> bool {
         let armed = self.close_armed == Some(target);
         if !armed && !ui.rect_contains_pointer(row) {
@@ -261,7 +283,20 @@ impl<'a> Sidebar<'a> {
         let stroke = egui::Stroke::new(1.3, color);
         ui.painter().line_segment([cross.left_top(), cross.right_bottom()], stroke);
         ui.painter().line_segment([cross.right_top(), cross.left_bottom()], stroke);
-        response.on_hover_text(t!("sidebar.close_tab")).clicked()
+        let is_section = matches!(target, Target::Section(_));
+        let text = if is_section { t!("sidebar.delete_section") } else { t!("sidebar.close_tab") };
+        if !response.on_hover_text(text).clicked() {
+            return false;
+        }
+        let deleted_id = egui::Id::unique("section deleted");
+        let (now, delay) = (ui.input(|i| i.time), ui.options(|o| o.input_options.max_double_click_delay));
+        if ui.data(|d| d.get_temp::<f64>(deleted_id)).is_some_and(|at| now - at < delay) {
+            return false;
+        }
+        if is_section {
+            ui.data_mut(|d| d.insert_temp(deleted_id, now));
+        }
+        true
     }
 
     /// The background of a button over a row. `slot` counts from the right end.
@@ -307,8 +342,8 @@ fn new_section_icon(painter: &Painter, center: Pos2, color: Color32) {
 /// What stands before a name. The shapes of agents differ, so that the color is free for the status.
 #[derive(Clone, Copy)]
 enum Mark {
-    /// A folder.
-    Section,
+    /// A triangle that points down while the section is expanded, and a folder.
+    Section { collapsed: bool },
     /// In one of our panes.
     Dot,
     /// Two stacked sheets.
@@ -318,11 +353,19 @@ enum Mark {
 }
 
 impl Mark {
+    /// How far the name is moved to the right.
+    fn width(self) -> f32 {
+        if matches!(self, Self::Section { .. }) { 27.0 } else { 14.0 }
+    }
+
     fn paint(self, painter: &Painter, center: Pos2, color: Color32) {
         let stroke = Stroke::new(1.2, color);
         let at = |x: f32, y: f32| center + vec2(x, y);
         match self {
-            Self::Section => folder(painter, center, Stroke::new(1.0, color)),
+            Self::Section { collapsed } => {
+                triangle(painter, center, collapsed, color);
+                folder(painter, at(13.0, 0.0), Stroke::new(1.0, color));
+            }
             Self::Dot => {
                 painter.circle_filled(center, 3.5, color);
             }
@@ -340,17 +383,18 @@ impl Mark {
     }
 }
 
+/// Points right while something is collapsed, and down while it shows.
+fn triangle(painter: &Painter, center: Pos2, collapsed: bool, color: Color32) {
+    let points =
+        if collapsed { [(-2.0, -3.5), (2.5, 0.0), (-2.0, 3.5)] } else { [(-3.5, -2.0), (3.5, -2.0), (0.0, 2.5)] };
+    painter.add(Shape::convex_polygon(points.map(|(x, y)| center + vec2(x, y)).into(), color, Stroke::NONE));
+}
+
 /// A heading with a triangle that points down while its list shows. Returns true when it is clicked.
 fn collapsible_heading(ui: &mut Ui, text: &str, collapsed: bool, colors: &Colors) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::click());
     let color = if response.hovered() { colors.foreground } else { colors.muted };
-    let c = pos2(rect.left() + 4.0, rect.center().y);
-    let triangle = if collapsed {
-        [c + vec2(-2.0, -3.5), c + vec2(2.5, 0.0), c + vec2(-2.0, 3.5)]
-    } else {
-        [c + vec2(-3.5, -2.0), c + vec2(3.5, -2.0), c + vec2(0.0, 2.5)]
-    };
-    ui.painter().add(Shape::convex_polygon(triangle.into(), color, Stroke::NONE));
+    triangle(ui.painter(), pos2(rect.left() + 4.0, rect.center().y), collapsed, color);
     let label = egui::Label::new(RichText::new(text).color(color).small()).truncate().selectable(false);
     let text_rect = rect.with_min_x(rect.left() + 12.0);
     ui.scope_builder(
@@ -382,7 +426,7 @@ fn row(
     let mut inner = rect.shrink2(vec2(6.0, 2.0));
     if let Some((mark, color)) = mark {
         mark.paint(ui.painter(), inner.left_top() + vec2(4.0, 9.0), color);
-        inner.min.x += 14.0;
+        inner.min.x += mark.width();
     }
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;

@@ -224,6 +224,15 @@ impl App {
     }
 
     fn start_rename(&mut self, target: Target) {
+        // The name is typed in the row of the target, so that row must show.
+        // Agents have theirs in the list of all agents.
+        match target {
+            Target::Section(id) => self.model.expand_to(self.model.section(id).and_then(|s| s.parent)),
+            Target::Tab(id) => {
+                self.model.expand_to(self.model.tabs.iter().find(|t| t.id == id).and_then(|t| t.section));
+            }
+            Target::Pane(_) => {}
+        }
         let text = match target {
             Target::Section(id) => self.model.section(id).map(|s| s.name.clone()),
             Target::Tab(id) => self.model.tabs.iter().find(|t| t.id == id).map(|t| t.label().to_owned()),
@@ -329,6 +338,8 @@ impl App {
                 let id = self.model.add_section(parent, t!("sidebar.new_section"));
                 self.start_rename(Target::Section(id));
             }
+            Command::ToggleSection(id) => self.model.toggle_section(id),
+            Command::DeleteSection(id) => self.model.delete_section(id),
             Command::Split => {
                 self.split(ctx, self.active_cwd());
             }
@@ -561,6 +572,8 @@ mod tests {
         texts: Vec<(String, Rect)>,
         /// Centers of the × buttons drawn in the last frame.
         crosses: Vec<Pos2>,
+        /// Filled rectangles drawn in the last frame.
+        fills: Vec<Rect>,
         /// The app asked to close the window in the last frame.
         closing: bool,
         // Dropped last, after the shells.
@@ -577,7 +590,8 @@ mod tests {
             let claude = Some(home.0.join(".claude"));
             let paths = Paths { home: Some(home.0.clone()), claude, shell: Some(home.shell()) };
             let app = App::start(&ctx, paths);
-            let mut h = Self { app, ctx, time: 0.0, texts: vec![], crosses: vec![], closing: false, home };
+            let mut h =
+                Self { app, ctx, time: 0.0, texts: vec![], crosses: vec![], fills: vec![], closing: false, home };
             h.frame(vec![]);
             h
         }
@@ -604,11 +618,13 @@ mod tests {
             self.closing = output.viewport_output[&egui::ViewportId::ROOT].commands.contains(&close);
             self.texts.clear();
             self.crosses.clear();
+            self.fills.clear();
             for clipped in output.shapes {
                 match clipped.shape {
                     Shape::Text(text) => {
                         self.texts.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
                     }
+                    Shape::Rect(shape) if shape.fill != egui::Color32::TRANSPARENT => self.fills.push(shape.rect),
                     // Only one of the two lines of a × goes down to the right.
                     Shape::LineSegment { points: [a, b], .. } if a.x < b.x && a.y < b.y => {
                         self.crosses.push(a + (b - a) / 2.0);
@@ -1555,7 +1571,7 @@ mod tests {
         h.enter("work");
         assert_eq!((h.tree(), h.app.rename.is_some()), (vec!["work".into(), "1".into()], false));
 
-        h.click_section_button("work", 1);
+        h.click_section_button("work", 2);
         assert!(h.app.rename.is_some());
         h.frame(vec![Event::Text("typed".into())]);
         h.escape();
@@ -1586,13 +1602,13 @@ mod tests {
         let mut h = Harness::new("section-tabs");
         h.new_section();
         h.enter("work");
-        h.click_section_button("work", 1);
+        h.click_section_button("work", 2);
         h.enter("api");
-        h.click_section_button("api", 0);
+        h.click_section_button("api", 1);
         assert_eq!((h.tree(), h.active()), (vec!["work".into(), " api".into(), "  2".into(), "1".into()], (0, 0)));
         h.press(CMD, Key::T);
         assert_eq!(h.tree(), ["work", " api", "  2", "  3", "1"], "in the section of the active tab");
-        h.click_section_button("work", 0);
+        h.click_section_button("work", 1);
         let plus = h.row("+");
         h.click(plus);
         assert_eq!(h.tree(), ["work", " api", "  2", "  3", " 4", "1", "5"], "the button at the top");
@@ -1620,13 +1636,13 @@ mod tests {
         let mut h = Harness::new("restore-sections");
         h.new_section();
         h.enter("work");
-        h.click_section_button("work", 1);
+        h.click_section_button("work", 2);
         h.enter("api");
         h.new_section();
         h.enter("empty");
-        h.click_section_button("api", 0);
+        h.click_section_button("api", 1);
         h.press(CMD, Key::D);
-        h.click_section_button("work", 0);
+        h.click_section_button("work", 1);
         assert_eq!(h.tree(), ["work", " api", "  2", " 4", "empty", "1"]);
         let before = State::capture(&h.app.model, 0.0);
         let mut h = h.restart();
@@ -1644,6 +1660,183 @@ mod tests {
         let h = h.restart();
         assert_eq!(h.tree(), ["work", " api", "empty", "1"]);
         assert_eq!(h.app.model.active_pane().unwrap().cwd, Some(h.home.first_dir()));
+    }
+
+    impl Harness {
+        /// The names of the sections and tabs that show in the sidebar, from top to bottom.
+        fn shown(&mut self) -> Vec<String> {
+            self.frame(vec![]);
+            let items = self.app.model.visible_tree().into_iter();
+            let names = items.map(|(_, item)| match item {
+                Item::Section(section) => section.name.clone(),
+                Item::Tab(_, tab) => tab.label().to_owned(),
+            });
+            let names: Vec<_> = names.collect();
+            for name in &names {
+                self.row(name);
+            }
+            names
+        }
+
+        /// Whether the row of this section or tab is highlighted while the pointer is elsewhere.
+        fn highlighted(&mut self, name: &str) -> bool {
+            self.frame(vec![Event::PointerMoved(pos2(800.0, 400.0))]);
+            let row = self.row(name);
+            self.fills.iter().any(|r| r.contains(row) && (20.0..24.0).contains(&r.height()))
+        }
+    }
+
+    /// `outer` holds the section `inner` with the tab `t1`, and the tab `t2`. `t3` is outside.
+    fn nested(test: &str, active: usize) -> Harness {
+        let tab = |name: &str, section: &str| format!(r#"{{"name":"{name}","tabs":[{{}}]{section}}}"#);
+        let tabs = [tab("t1", r#","section":1"#), tab("t2", r#","section":0"#), tab("t3", "")].join(",");
+        // Without `collapsed`, as written by older versions.
+        let sections = r#"{"name":"outer","parent":null},{"name":"inner","parent":0}"#;
+        start_with(test, &format!(r#"{{"workspaces":[{tabs}],"sections":[{sections}],"active":{active}}}"#))
+    }
+
+    #[test]
+    fn a_click_collapses_a_section_until_the_next_one() {
+        let mut h = nested("collapse", 0);
+        assert_eq!(h.shown(), ["outer", "inner", "t1", "t2", "t3"], "expanded by default");
+        assert!(h.highlighted("t1") && !h.highlighted("inner") && !h.highlighted("outer"));
+        let inner = h.row("inner");
+        h.click(inner);
+        assert_eq!(h.shown(), ["outer", "inner", "t2", "t3"]);
+        assert!(h.highlighted("inner") && !h.highlighted("outer"));
+        let outer = h.row("outer");
+        h.click(outer);
+        assert_eq!(h.shown(), ["outer", "t3"]);
+        assert!(h.highlighted("outer"), "the outermost collapsed one");
+
+        // The shortcuts count the hidden tabs.
+        for (modifiers, key, id) in [
+            (CMD, Key::Num2, 2),
+            (SHIFT_CMD, Key::OpenBracket, 1),
+            (SHIFT_CMD, Key::OpenBracket, 3),
+            (CMD, Key::Num1, 1),
+        ] {
+            h.press(modifiers, key);
+            assert_eq!(h.app.model.active_term(), Some(id), "after {modifiers:?} {key:?}");
+            assert_eq!((h.highlighted("outer"), h.highlighted("t3")), (id != 3, id == 3));
+        }
+
+        let mut h = h.restart();
+        assert_eq!(h.shown(), ["outer", "t3"]);
+        let outer = h.row("outer");
+        h.click(outer);
+        assert_eq!(h.shown(), ["outer", "inner", "t2", "t3"], "the inner one is still collapsed");
+        let inner = h.row("inner");
+        h.click(inner);
+        let mut h = h.restart();
+        assert_eq!(h.shown(), ["outer", "inner", "t1", "t2", "t3"]);
+    }
+
+    #[test]
+    fn a_double_click_leaves_a_section_as_it_was() {
+        let mut h = nested("collapse-rename", 0);
+        for collapsed in [false, true] {
+            let outer = h.row("outer");
+            if collapsed {
+                h.click(outer);
+            }
+            h.click(outer);
+            assert_ne!(h.app.model.sections[0].collapsed, collapsed);
+            h.click_again(outer);
+            assert_eq!((h.app.rename.is_some(), h.app.model.sections[0].collapsed), (true, collapsed));
+            h.frame(vec![]);
+            h.enter("outer");
+            assert_eq!(h.app.model.sections[0].collapsed, collapsed);
+        }
+    }
+
+    #[test]
+    fn a_double_click_at_the_end_of_a_long_list_hits_the_same_section() {
+        let tabs = [r#"{"tabs":[{}],"section":40}"#; 8].join(",");
+        let sections: Vec<_> = (0..41).map(|i| format!(r#"{{"name":"s{i}"}}"#)).collect();
+        let state = format!(r#"{{"workspaces":[{tabs}],"sections":[{}]}}"#, sections.join(","));
+        let mut h = start_with("long-list", &state);
+        h.frame(vec![Event::PointerMoved(pos2(50.0, 400.0))]);
+        let (unit, delta) = (egui::MouseWheelUnit::Point, vec2(0.0, -5000.0));
+        let (phase, source) = (egui::TouchPhase::Move, egui::MouseWheelSource::Unknown);
+        h.frame(vec![Event::MouseWheel { unit, delta, phase, source, modifiers: Modifiers::NONE }]);
+        for _ in 0..60 {
+            h.frame(vec![]);
+        }
+        let last = h.row("s40");
+        h.click(last);
+        assert!(h.app.model.sections[40].collapsed);
+        // The list would scroll a few frames later.
+        for _ in 0..6 {
+            h.frame(vec![]);
+        }
+        h.click_again(last);
+        assert_eq!(h.app.rename.as_ref().map(Rename::target), Some(Target::Section(41)));
+        assert!(h.app.model.sections.iter().all(|s| !s.collapsed));
+    }
+
+    #[test]
+    fn renaming_shows_what_is_hidden() {
+        let mut h = nested("collapse-reveal", 0);
+        for name in ["inner", "outer"] {
+            let row = h.row(name);
+            h.click(row);
+        }
+        h.press(CMD, Key::R);
+        h.enter("renamed");
+        assert_eq!(h.shown(), ["outer", "inner", "renamed", "t2", "t3"]);
+
+        let outer = h.row("outer");
+        h.click(outer);
+        h.click_section_button("outer", 2);
+        h.enter("new");
+        assert_eq!(h.shown(), ["outer", "inner", "renamed", "new", "t2", "t3"]);
+    }
+
+    #[test]
+    fn deleting_a_section_keeps_what_is_in_it() {
+        let mut h = nested("delete-section", 1);
+        let pids = |h: &Harness| h.ids().concat().iter().map(|id| h.app.sessions[id].tty).collect::<Vec<_>>();
+        let before = (h.ids(), pids(&h));
+        h.click_close("outer");
+        assert_eq!(h.tree(), ["inner", " 1", "2", "3"]);
+        assert_eq!((h.ids(), pids(&h)), before);
+        assert_eq!(h.app.model.active_term(), Some(2));
+        assert_eq!(h.app.close_armed(), None);
+
+        // The first tab moves under the pointer, but the second click of a double click does not close it.
+        h.click_close("inner");
+        assert_eq!(h.tree(), ["1", "2", "3"]);
+        let under = h.row("t1");
+        h.click_again(pos2(h.sidebar_right() - 12.0, under.y));
+        assert_eq!((h.tree(), h.app.sessions.len()), (vec!["1".into(), "2".into(), "3".into()], 3));
+        h.click_close("t1");
+        assert_eq!(h.tree(), ["2", "3"], "a later click closes it");
+        let h = h.restart();
+        assert_eq!(h.tree(), ["1", "2"]);
+    }
+
+    #[test]
+    fn the_list_of_agents_includes_those_in_collapsed_sections() {
+        let mut h = nested("collapse-agent", 0);
+        h.run_claude();
+        h.press(SHIFT_CMD, Key::R);
+        h.enter("helper");
+        let count = |h: &mut Harness| {
+            h.frame(vec![]);
+            h.texts.iter().filter(|(text, rect)| text == "helper" && rect.right() < 300.0).count()
+        };
+        assert_eq!(count(&mut h), 2, "below its tab and in the list");
+        let outer = h.row("outer");
+        h.click(outer);
+        assert_eq!(count(&mut h), 1, "only in the list");
+        h.press(CMD, Key::Num3);
+        let agent = h.row("helper");
+        h.click(agent);
+        assert_eq!(h.app.model.active_term(), Some(1));
+        h.click_close("outer");
+        assert!(h.app.model.active_pane().unwrap().agent, "it still runs, and nothing asked first");
+        assert_eq!(h.tree(), ["inner", " 1", "2", "3"]);
     }
 
     /// Starts with this content of `state.json`.
@@ -1719,7 +1912,8 @@ mod tests {
         let ctx = egui::Context::default();
         let paths = Paths { home: Some(home.0.clone()), claude: None, shell: no_shell() };
         let app = App::start(&ctx, paths);
-        let mut h = Harness { app, ctx, time: 0.0, texts: vec![], crosses: vec![], closing: false, home };
+        let mut h =
+            Harness { app, ctx, time: 0.0, texts: vec![], crosses: vec![], fills: vec![], closing: false, home };
         h.poll();
         h.poll();
         assert!(h.app.model.tabs.is_empty() && !h.closing);
