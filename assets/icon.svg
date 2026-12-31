@@ -1,23 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
 <defs>
-<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c4634"/>
-<stop offset="1" stop-color="#0f1a14"/>
-</linearGradient>
-<linearGradient id="rind" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7cc142"/>
-<stop offset="1" stop-color="#3c8a2e"/>
-</linearGradient>
-<linearGradient id="flesh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4e36b"/>
-<stop offset="1" stop-color="#cfd84a"/>
-</linearGradient>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c4634"/><stop offset="1" stop-color="#0f1a14"/></linearGradient>
+<linearGradient id="rind" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7cc142"/><stop offset="1" stop-color="#3c8a2e"/></linearGradient>
+<linearGradient id="flesh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4e36b"/><stop offset="1" stop-color="#cfd84a"/></linearGradient>
 </defs>
 <!-- macOS icon grid: an 824 px tile with 100 px margins -->
 <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
 <rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="6"/>
-<!-- A prompt and a slice of kabosu, a green citrus -->
-<g transform="translate(-21 0)">
-<path d="M560 212 A300 300 0 0 1 560 812 Z" fill="url(#rind)"/>
-<path d="M560 242 A270 270 0 0 1 560 782 Z" fill="#f7f8dc"/>
-<path d="M580 464 L580 285 A228.0 228.0 0 0 1 706 337 Z M608 492 L735 366 A228.0 228.0 0 0 1 787 492 Z M608 532 L787 532 A228.0 228.0 0 0 1 735 658 Z M580 560 L706 687 A228.0 228.0 0 0 1 580 739 Z" fill="url(#flesh)" stroke="url(#flesh)" stroke-width="22" stroke-linejoin="round"/>
-<path d="M250 372 L390 512 L250 652" fill="none" stroke="#f7f8dc" stroke-width="86" stroke-linecap="round" stroke-linejoin="round"/>
+<!-- A quarter of a kabosu, a green citrus, cut so that it points like a prompt -->
+<g transform="translate(545 512)">
+<path d="M-18.4 0.0 L-233.2 214.8 A317.0 317.0 0 0 1 -233.2 -214.8 Z" fill="url(#rind)" stroke="url(#rind)" stroke-width="26" stroke-linejoin="round"/>
+<path d="M-18.4 0.0 L-209.1 190.7 A283.0 283.0 0 0 1 -209.1 -190.7 Z" fill="#f7f8dc" stroke="#f7f8dc" stroke-width="26" stroke-linejoin="round"/>
+<path d="M-73.2 39.3 L-200.0 166.1 A260.0 260.0 0 0 1 -245.6 85.5 Z" fill="url(#flesh)" stroke="url(#flesh)" stroke-width="20" stroke-linejoin="round"/>
+<path d="M-73.4 0.0 L-255.4 48.8 A260.0 260.0 0 0 1 -255.4 -48.8 Z" fill="url(#flesh)" stroke="url(#flesh)" stroke-width="20" stroke-linejoin="round"/>
+<path d="M-73.2 -39.3 L-245.6 -85.5 A260.0 260.0 0 0 1 -200.0 -166.1 Z" fill="url(#flesh)" stroke="url(#flesh)" stroke-width="20" stroke-linejoin="round"/>
 </g>
+<!-- Workspaces -->
+<rect x="610" y="300" width="210" height="84" rx="42" fill="#89b4fa"/>
+<rect x="610" y="470" width="210" height="84" rx="42" fill="#a6e3a1"/>
+<rect x="610" y="640" width="210" height="84" rx="42" fill="#cba6f7"/>
 </svg>
