@@ -18,7 +18,7 @@ The window has a sidebar on the left and a terminal on the right.
 
 - A **tab** is a group of terminals, usually for one repository or task. The sidebar lists them under "Tabs", and the title bar shows the name of the current one.
 - A **section** is a named group of tabs and other sections, like a directory. Sections are optional.
-- A **pane** is one shell. A tab starts with one pane. When it has two or more, they are shown side by side, with a line above the active one.
+- A **pane** is one shell. A tab starts with one pane. When it has two or more, they are shown side by side, with a line above the active one, and the sidebar lists them below the tab.
 - An **agent** is a pane where Claude Code is running. The sidebar shows it below its tab, and lists all of them under "Agents", until Claude Code exits.
 
 ### First launch
@@ -60,19 +60,22 @@ A collapsed section hides its tabs and sections, and everything in them keeps ru
 
 Deleting a section moves its tabs and sections up one level. It closes no tab and stops nothing, so cabostty does not ask first.
 
-### Rearranging tabs and sections
+### Rearranging tabs, sections and panes
 
-Drag a tab or a section in the sidebar to move it. A section moves with everything in it. A line or an outline shows where it will go.
+Drag a tab, a section or a pane in the sidebar to move it. A section moves with everything in it. A line or an outline shows where it will go.
 
 | To | Drop it |
 |---|---|
-| Put it at the end of a section | On the section |
-| Put it between others | Between two tabs, or a section between two sections |
-| Move it out of all sections | On the empty space below the list |
+| Put it at the end of a section | On the section. A pane gets a new tab there |
+| Put a tab or a section between others | Between two tabs, or a section between two sections |
+| Move a pane to another tab | On the tab or one of its panes |
+| Move it out of all sections | On the empty space below the list. A pane gets a new tab there |
+
+A pane becomes the rightmost one of the tab, with the average width of the panes there. The panes it leaves behind fill the width of their tab, and a tab without panes disappears. A tab with a single pane does not list it, so drag the tab itself: dropped on the middle of another tab, its pane moves there. Dropped near the top or bottom edge, the tab goes before or after the other one.
 
 Press Esc while dragging to cancel. Dropping where nothing is shown, such as on the terminal, changes nothing. A section cannot go into itself or into a section it contains. Near the top or bottom of a long list, dragging scrolls it.
 
-Moving restarts no shell, and the active tab stays active. The numbers for ⌘1 to ⌘9 follow the new order.
+Moving restarts no shell. A pane keeps its screen, scrollback and Claude Code session, and the active pane stays active, even if it is the one that moved. The numbers for ⌘1 to ⌘9 follow the new order.
 
 ### Working with Claude Code
 
@@ -119,7 +122,9 @@ The name follows you as you `cd`. To set your own name, press ⌘R or double-cli
 
 Sections are renamed the same way with a double-click. They have no automatic name, so an empty name keeps the previous one.
 
-Agents are listed by their tab's name. To give one its own name, press ⇧⌘R while the agent's pane is active, or double-click the agent in the sidebar. The name is kept when Claude Code exits and starts again in the same pane.
+A pane listed below its tab has the terminal title, or its directory if there is no title. While Claude Code runs in it, it has the name of the agent.
+
+The "Agents" list shows agents by their tab's name. To give one its own name, press ⇧⌘R while the agent's pane is active, or double-click the agent in the sidebar. The name is kept when Claude Code exits and starts again in the same pane.
 
 ### Switching
 
@@ -129,7 +134,7 @@ Agents are listed by their tab's name. To give one its own name, press ⇧⌘R w
 | Go to the next or previous tab | ⇧⌘] / ⇧⌘[ |
 | Go to a tab or an agent | Click it in the sidebar |
 | Go to the next or previous pane | ⌘] / ⌘[, or ⌥⌘→ / ⌥⌘← |
-| Go to a pane | Click it |
+| Go to a pane | Click it, or click it below its tab in the sidebar |
 
 The numbers and the next or previous tab follow the order in the sidebar, from top to bottom, whatever the section. Tabs in collapsed sections count too, so collapsing one does not change the numbers.
 

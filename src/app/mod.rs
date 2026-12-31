@@ -8,7 +8,7 @@ mod restore;
 mod updates;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -147,7 +147,7 @@ impl App {
             .active_term()
             .and_then(|t| self.sessions.get(&t))
             .map_or(Size { cols: 100, rows: 30, cell_w: 8, cell_h: 16 }, |s| s.size);
-        let name = cwd.as_deref().map_or_else(|| "~".into(), process::auto_name);
+        let name = tab_name(cwd.as_deref());
         let wake = ctx.clone();
         let shell = self.paths.shell.as_deref();
         match Session::spawn(id, shell, cwd.clone(), size, self.tx.clone(), Arc::new(move || wake.request_repaint())) {
@@ -219,7 +219,7 @@ impl App {
         match target {
             Target::Section(id) => self.model.section(id).is_some(),
             Target::Tab(id) => self.model.tabs.iter().any(|tab| tab.id == id),
-            Target::Pane(id) => self.model.tabs.iter().flat_map(|tab| &tab.panes).any(|pane| pane.id == id),
+            Target::Pane(id) => self.model.tab_with(id).is_some(),
         }
     }
 
@@ -341,6 +341,11 @@ impl App {
             Command::ToggleSection(id) => self.model.toggle_section(id),
             Command::DeleteSection(id) => self.model.delete_section(id),
             Command::MoveTab(id, section, before) => self.model.move_tab(id, section, before),
+            Command::MovePane(id, tab) => self.model.move_pane(id, tab),
+            Command::MovePaneToNewTab(id, section) => {
+                let name = tab_name(self.model.pane_mut(id).and_then(|pane| pane.cwd.as_deref()));
+                self.model.move_pane_to_new_tab(id, &name, section);
+            }
             Command::MoveSection(id, parent, before) => self.model.move_section(id, parent, before),
             Command::Split => {
                 self.split(ctx, self.active_cwd());
@@ -396,6 +401,11 @@ impl App {
             self.run(&ui.ctx().clone(), Command::Update);
         }
     }
+}
+
+/// Automatic name of a new tab. `~` until the directory is known.
+fn tab_name(cwd: Option<&Path>) -> String {
+    cwd.map_or_else(|| "~".into(), process::auto_name)
 }
 
 /// The parts of a frame, without `eframe::Frame` so that tests can call them.
@@ -516,7 +526,6 @@ mod tests {
     use crate::update::{self, Update};
     use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, pos2, vec2};
     use std::os::unix::fs::PermissionsExt;
-    use std::path::Path;
 
     pub(super) const CMD: Modifiers = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
     const SHIFT_CMD: Modifiers = Modifiers { shift: true, ..CMD };
@@ -576,7 +585,8 @@ mod tests {
         crosses: Vec<Pos2>,
         /// Filled rectangles drawn in the last frame.
         fills: Vec<Rect>,
-        /// Lines and outlines in the accent color drawn in the last frame, such as where a dragged row will go.
+        /// Lines and outlines in the accent color drawn in the sidebar in the last frame, such as where a dragged
+        /// row will go.
         hints: Vec<Rect>,
         /// The app asked to close the window in the last frame.
         closing: bool,
@@ -651,6 +661,9 @@ mod tests {
                     _ => {}
                 }
             }
+            // The active pane has such a line too.
+            let sidebar = self.app.config.style.layout.sidebar_width;
+            self.hints.retain(|hint| hint.left() < sidebar);
         }
 
         /// Draws a frame that also reads the configuration, checks the processes and saves.
@@ -2020,6 +2033,211 @@ mod tests {
         h.frame(vec![Event::PointerMoved(to)]);
         h.release(to);
         assert_eq!(h.tree(), ["outer", " inner", "  3", " 2"]);
+    }
+
+    impl Harness {
+        /// Sets the title of a terminal, as a program in it would.
+        fn set_title(&mut self, id: TermId, title: &str) {
+            self.app.sessions[&id].write(format!("printf '\\e]0;{title}\\a'\r").into_bytes());
+            self.wait("the title arrives", |app| {
+                app.model.tabs.iter().flat_map(|tab| &tab.panes).any(|pane| pane.id == id && pane.title == title)
+            });
+        }
+
+        /// The tab `t1` in the section `work` with the panes `p1` to `p3`, and outside it `t2` with `p4` and `p5`,
+        /// and `t3` with one pane. The number is the ID of the terminal.
+        fn with_panes(test: &str) -> Self {
+            let tabs = [
+                r#"{"name":"t1","tabs":[{"width":0.5},{"width":0.25},{"width":0.25}],"section":0}"#,
+                r#"{"name":"t2","tabs":[{"width":3},{"width":1}]}"#,
+                r#"{"name":"t3","tabs":[{}]}"#,
+            ];
+            let mut h = start_with(
+                test,
+                &format!(r#"{{"workspaces":[{}],"sections":[{{"name":"work"}}],"active":0}}"#, tabs.join(",")),
+            );
+            for id in 1..=6 {
+                h.set_title(id, &format!("p{id}"));
+            }
+            h
+        }
+    }
+
+    /// Everything in a terminal, with the scrollback.
+    fn all_text_in(session: &Session) -> String {
+        use alacritty_terminal::grid::Dimensions;
+        use alacritty_terminal::index::Point;
+        let term = session.term.lock();
+        let end = Point::new(term.bottommost_line(), term.last_column());
+        term.bounds_to_string(Point::new(term.topmost_line(), alacritty_terminal::index::Column(0)), end)
+    }
+
+    #[test]
+    fn the_sidebar_lists_the_panes_of_a_split_tab() {
+        let mut h = Harness::new("list-panes");
+        h.wait_for_shell();
+        h.rename("tab");
+        let below_tab = |h: &mut Harness| {
+            let tab = h.row("tab");
+            let rows = h.texts.iter().filter(|(_, r)| r.right() < 220.0 && r.top() > tab.y + 9.0);
+            rows.map(|(text, _)| text.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(below_tab(&mut h), [""; 0], "a single pane is not listed");
+        h.press(CMD, Key::D);
+        h.wait_for_shell();
+        assert_eq!(below_tab(&mut h), ["ws", "ws"], "the directory stands in for the title");
+        h.set_title(1, "left");
+        assert_eq!(below_tab(&mut h), ["left", "ws"]);
+
+        let row = h.row("left");
+        h.click(row);
+        assert_eq!(h.active(), (0, 0));
+        h.press(CMD, Key::T);
+        let row = h.row("ws");
+        h.click(row);
+        assert_eq!(h.app.model.active_term(), Some(2), "in another tab");
+    }
+
+    #[test]
+    fn dragging_moves_panes() {
+        let mut h = Harness::with_panes("drag-pane");
+        let shells = h.shells();
+        let check = |h: &mut Harness, ids: &[&[TermId]], active: TermId| {
+            assert_eq!(h.ids(), ids);
+            assert_eq!((h.app.model.active_term(), h.shells()), (Some(active), shells.clone()));
+            assert!(h.app.rename.is_none());
+        };
+        h.app.model.focus(1);
+        h.frame(vec![]);
+        let half = h.size(1).cols;
+
+        // The rest fills the old tab.
+        let to = h.row("t2");
+        h.drag_and_drop("p2", to);
+        check(&mut h, &[&[1, 3], &[4, 5, 2], &[6]], 1);
+        assert!(h.size(1).cols > half + 5 && h.size(1).cols.abs_diff(h.size(3).cols * 2) <= 4);
+        assert_eq!(h.app.model.tabs[1].panes[2].width, 2.0);
+
+        // The active one keeps the focus. A row below a tab stands for the tab.
+        let to = h.row("p4");
+        h.drag_and_drop("p1", to);
+        check(&mut h, &[&[3], &[4, 5, 2, 1], &[6]], 1);
+        h.enter("echo typed-$((40+2))");
+        h.wait("the moved terminal gets the input", |app| text_in(&app.sessions[&1]).contains("typed-42"));
+
+        // Onto a section and onto the empty space.
+        let to = h.row("work");
+        h.drag_and_drop("p1", to);
+        check(&mut h, &[&[3], &[1], &[4, 5, 2], &[6]], 1);
+        assert_eq!(h.app.model.tabs[1].section, h.app.model.tabs[0].section);
+        let cwd = h.app.model.active_pane().unwrap().cwd.clone().unwrap();
+        assert_eq!(h.app.model.tabs[1].label(), process::auto_name(&cwd));
+        h.drag_and_drop("p4", BELOW);
+        check(&mut h, &[&[3], &[1], &[5, 2], &[6], &[4]], 1);
+        assert_eq!(h.tree(), ["work", " 3", " 1", "5", "6", "4"]);
+
+        let before = State::capture(&h.app.model, 0.0);
+        let h = h.restart();
+        assert_eq!(State::capture(&h.app.model, 0.0), before);
+        assert_eq!(h.tree(), ["work", " 1", " 2", "3", "5", "6"]);
+    }
+
+    #[test]
+    fn a_moved_pane_keeps_its_terminal_and_agent() {
+        let mut h = Harness::new("drag-agent");
+        h.rename("target");
+        h.press(CMD, Key::T);
+        h.rename("source");
+        h.press(CMD, Key::D);
+        h.wait_for_shell();
+        h.enter("seq -f line-%g 300");
+        h.wait("the output arrives", |app| screen(app).contains("line-300"));
+        h.run_claude();
+        let id = "ed5aef47-9f7a-41b7-b774-429fb6d361e3";
+        let pid = h.app.sessions[&3].foreground_pid().unwrap();
+        h.write_session(pid, &format!(r#""sessionId":"{id}","kind":"interactive","status":"busy""#));
+        h.press(SHIFT_CMD, Key::R);
+        h.enter("helper");
+        h.poll();
+
+        let label = format!("helper · {}", t!("agent.working"));
+        // Between the edges, where a tab with one pane would go inside as well.
+        let to = h.row("target");
+        h.drag_and_drop(&label, to);
+        h.poll();
+        assert_eq!((h.ids(), h.active()), (vec![vec![1, 3], vec![2]], (0, 1)));
+        let pane = h.app.model.active_pane().unwrap();
+        assert_eq!((pane.agent_name.as_deref(), pane.session.as_deref()), (Some("helper"), Some(id)));
+        assert!(pane.agent && pane.status == Some(crate::model::Status::Working));
+        assert_eq!(h.app.sessions[&3].foreground_pid(), Some(pid));
+        let text = all_text_in(&h.app.sessions[&3]);
+        assert!(text.contains("line-1\n") && text.contains("line-300\n"), "{text}");
+        assert!(screen(&h.app).contains("600"), "the command of the agent still shows");
+
+        // An agent shows below its tab even if it is alone there.
+        h.drag_and_drop(&label, BELOW);
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2], vec![3]], (2, 0)));
+        let to = h.row("source");
+        h.drag_and_drop(&label, to);
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2, 3]], (1, 1)));
+    }
+
+    #[test]
+    fn dropping_a_tab_with_one_pane_on_another_joins_them() {
+        let mut h = Harness::with_panes("drag-join");
+        let shells = h.shells();
+        // Near the ends, the order changes. The lower one is below the panes.
+        let to = h.edge("t2", -1.0);
+        h.drag_and_drop("t3", to);
+        assert_eq!(h.ids(), [vec![1, 2, 3], vec![6], vec![4, 5]]);
+        let to = h.edge("p5", 1.0);
+        h.drag_and_drop("t3", to);
+        assert_eq!(h.ids(), [vec![1, 2, 3], vec![4, 5], vec![6]]);
+        // A tab with more panes never joins another one.
+        for (to, expected) in [("t1", [4, 1, 6]), ("p3", [1, 4, 6])] {
+            let to = h.row(to);
+            h.drag_and_drop("t2", to);
+            assert_eq!(h.ids().iter().map(|panes| panes[0]).collect::<Vec<_>>(), expected);
+        }
+
+        let to = h.row("t1");
+        h.drag_and_drop("t3", to);
+        assert_eq!(h.ids(), [vec![1, 2, 3, 6], vec![4, 5]]);
+        assert_eq!(
+            (h.app.model.active_term(), h.shells()),
+            (h.app.model.tabs[0].panes.get(h.active().1).map(|p| p.id), shells)
+        );
+        assert!((h.widths()[3] - 1.0 / 3.0).abs() < 0.001);
+        // It is listed now.
+        h.row("p6");
+    }
+
+    #[test]
+    fn a_pane_can_only_be_dropped_elsewhere() {
+        let mut h = Harness::with_panes("drag-pane-cancel");
+        let ids = h.ids();
+        // Its own tab, and outside the list.
+        for to in [h.row("t1"), h.row("p3"), h.row("p1"), pos2(800.0, 400.0)] {
+            h.drag("p1", to + vec2(8.0, 0.0));
+            assert!(h.dragging() && h.hints.is_empty());
+            h.release(to);
+            h.frame(vec![]);
+            assert_eq!((h.ids(), h.dragging()), (ids.clone(), false));
+        }
+        let to = h.row("t2");
+        h.drag("p1", to);
+        h.press(Modifiers::NONE, Key::Escape);
+        h.release(to);
+        assert_eq!(h.ids(), ids);
+
+        // Its shell exits.
+        h.drag("p1", to);
+        h.app.sessions[&1].write(b"exit\r".to_vec());
+        h.wait("the pane closed", |app| app.sessions.len() == 5);
+        assert!(!h.dragging() && h.hints.is_empty());
+        h.release(to);
+        h.frame(vec![]);
+        assert_eq!(h.ids(), [vec![2, 3], vec![4, 5], vec![6]]);
     }
 
     #[test]

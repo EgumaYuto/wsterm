@@ -37,7 +37,11 @@ pub enum Command {
     DeleteSection(SectionId),
     /// Moves a tab into this section, or outside any, before another tab there or to the end.
     MoveTab(TabId, Option<SectionId>, Option<TabId>),
-    /// Moves a section with everything in it, in the same way.
+    /// Makes a pane the rightmost one of another tab.
+    MovePane(TermId, TabId),
+    /// Moves a pane to a new tab at the end of this section, or outside any.
+    MovePaneToNewTab(TermId, Option<SectionId>),
+    /// Moves a section with everything in it, in the same way as a tab.
     MoveSection(SectionId, Option<SectionId>, Option<SectionId>),
     /// Opens a terminal next to the active pane, in the same directory.
     Split,
