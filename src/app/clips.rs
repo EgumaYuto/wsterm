@@ -19,7 +19,7 @@ use egui_system_font_provider::SystemFontProvider;
 use super::tests::{CMD, Home, Outside, key_event, text_in};
 use super::{App, POLL, Paths};
 use crate::i18n::{Language, t};
-use crate::model::Status;
+use crate::model::{Item, Status};
 use crate::ui::settings;
 
 /// Width of the sidebar and height of the title bar in points.
@@ -57,9 +57,13 @@ enum View {
 type Script = fn(&mut Clip, Language);
 
 /// Name, view and script of each clip.
-const CLIPS: [(&str, View, Script); 7] = [
+const CLIPS: [(&str, View, Script); 11] = [
     ("panes", View::Window(vec2(760.0, 420.0)), panes),
-    ("agents", View::Window(vec2(600.0, 350.0)), agents),
+    ("sections", View::Window(vec2(600.0, 300.0)), sections),
+    ("collapse", View::Window(vec2(600.0, 300.0)), collapse),
+    ("move-tabs", View::Window(vec2(600.0, 300.0)), move_tabs),
+    ("move-panes", View::Window(vec2(600.0, 300.0)), move_panes),
+    ("agents", View::Window(vec2(600.0, 376.0)), agents),
     ("other-agents", View::Window(vec2(600.0, 300.0)), other_agents),
     ("select", View::Terminal(vec2(560.0, 260.0)), select),
     ("link", View::Terminal(vec2(560.0, 300.0)), link),
@@ -115,7 +119,136 @@ fn panes(clip: &mut Clip, language: Language) {
     clip.pause(1.4);
 }
 
+/// Creates a section with another one in it, and opens a tab there.
+fn sections(clip: &mut Clip, language: Language) {
+    let work = work(language);
+    clip.go("docs");
+    std::fs::create_dir_all(clip.home.0.join("my-app")).unwrap();
+
+    clip.pause(0.5);
+    // The button is left of this one.
+    let button = clip.find("📂").center() - vec2(26.0, 0.0);
+    clip.click(button);
+    clip.type_name(work);
+    clip.click_section_button(work, 2);
+    clip.type_name("Web");
+    clip.click_section_button("Web", 1);
+    clip.settle("the shell starts", |app| app.model.tabs.len() == 2 && active_text(app).contains(PROMPT));
+    clip.pause(0.4);
+    clip.enter("cd ~/my-app", |app| app.model.tabs[0].label() == "my-app");
+    assert_eq!(clip.tree(), [work, " Web", "  my-app", "docs"]);
+    clip.pause(1.4);
+}
+
+/// Collapses a section while an agent works in it, and expands it again.
+fn collapse(clip: &mut Clip, language: Language) {
+    let work = work(language);
+    let [busy, question] = match language {
+        Language::En => [
+            "> Speed up the tests\n\n● Looking for the slow ones…\n",
+            "> Speed up the tests\n\n● Delete one of them?\n\n❯ ",
+        ],
+        Language::Ja => {
+            ["> テストを速くして\n\n● 遅いテストを探しています…\n", "> テストを速くして\n\n● 1 つ消しますか?\n\n❯ "]
+        }
+    };
+    clip.fake_claude();
+    clip.go("my-app");
+    clip.prepare("claude", |app| app.model.active_pane().unwrap().agent);
+    let agent = clip.foreground();
+    clip.set_agent(agent, "busy", busy);
+    for dir in ["api", "docs"] {
+        clip.new_tab();
+        clip.go(dir);
+    }
+    clip.add_section(work, &["my-app", "api"]);
+    clip.app.model.select(1);
+
+    clip.pause(1.0);
+    let row = clip.row(work);
+    clip.click(row);
+    assert!(clip.app.model.sections[0].collapsed);
+    clip.move_away();
+    clip.pause(0.7);
+    clip.set_agent(agent, "waiting", question);
+    assert_eq!(clip.statuses(), [Status::Waiting]);
+    clip.pause(1.0);
+    clip.click(row);
+    assert!(!clip.app.model.sections[0].collapsed);
+    clip.move_away();
+    clip.pause(1.2);
+}
+
+/// Drags a tab above another one and one into a section, then a section into another one.
+fn move_tabs(clip: &mut Clip, language: Language) {
+    let (work, blog) = (work(language), "Blog");
+    clip.go("my-app");
+    for dir in ["api", "posts", "docs"] {
+        clip.new_tab();
+        clip.go(dir);
+    }
+    clip.add_section(work, &["my-app", "api"]);
+    clip.add_section(blog, &["posts"]);
+    assert_eq!(clip.tree(), [work, " my-app", " api", blog, " posts", "docs"]);
+
+    clip.pause(0.5);
+    let above = clip.row("my-app") - vec2(0.0, 9.0);
+    clip.drag("api", above);
+    assert_eq!(clip.tree(), [work, " api", " my-app", blog, " posts", "docs"]);
+    let onto = clip.row(work);
+    clip.drag("docs", onto);
+    assert_eq!(clip.tree(), [work, " api", " my-app", " docs", blog, " posts"]);
+    let onto = clip.row(work);
+    clip.drag(blog, onto);
+    assert_eq!(clip.tree(), [work, &format!(" {blog}"), "  posts", " api", " my-app", " docs"]);
+    clip.pause(1.0);
+}
+
+/// Drags the active pane to another tab, and from there to a section.
+fn move_panes(clip: &mut Clip, language: Language) {
+    let work = work(language);
+    clip.go("my-app");
+    clip.new_tab();
+    clip.go("api");
+    clip.run(vec![key_event(CMD, Key::Num1)]);
+    clip.settle("the first tab shows", |app| app.model.active == 0);
+    clip.run(vec![key_event(CMD, Key::D)]);
+    clip.settle("the shell starts", |app| app.model.tabs[0].panes.len() == 2 && active_text(app).contains(PROMPT));
+    std::fs::create_dir_all(clip.home.0.join("logs")).unwrap();
+    std::fs::write(clip.home.0.join("logs/today.log"), "GET /items 200\nGET /about 200\n").unwrap();
+    clip.go("logs");
+    clip.prepare("cat today.log", |app| active_text(app).contains("/about"));
+    // Otherwise the tabs would be called like their active pane.
+    for (i, name) in ["my-app", "api"].into_iter().enumerate() {
+        let tab = clip.app.model.tabs[i].id;
+        clip.app.model.rename_tab(tab, name);
+    }
+    clip.add_section(work, &[]);
+    let panes = |clip: &Clip| clip.app.model.tabs.iter().map(|tab| tab.panes.len()).collect::<Vec<_>>();
+    let moved = clip.app.model.active_term();
+
+    clip.pause(1.0);
+    let onto = clip.row("api");
+    clip.drag("logs", onto);
+    assert_eq!(panes(clip), [1, 2]);
+    clip.pause(0.8);
+    let onto = clip.row(work);
+    clip.drag("logs", onto);
+    assert_eq!((panes(clip), clip.tree()), (vec![1, 1, 1], [work, " logs", "my-app", "api"].map(String::from).into()));
+    assert_eq!(clip.app.model.active_term(), moved);
+    clip.pause(1.4);
+}
+
+/// Name of a section.
+fn work(language: Language) -> &'static str {
+    match language {
+        Language::En => "Work",
+        Language::Ja => "仕事",
+    }
+}
+
 /// Shows three agents at work. One needs an answer and gets it after a click, and another one finishes.
+/// Also in the README, so it shows a section too.
 fn agents(clip: &mut Clip, language: Language) {
     let [search, search_done, tests, question, answered, guide] = match language {
         Language::En => [
@@ -139,8 +272,7 @@ fn agents(clip: &mut Clip, language: Language) {
     let [app, api, _] =
         [("my-app", "busy", search), ("api", "busy", tests), ("docs", "idle", guide)].map(|(dir, status, screen)| {
             if dir != "my-app" {
-                clip.run(vec![key_event(CMD, Key::T)]);
-                clip.settle("the shell starts", |app| active_text(app).contains(PROMPT));
+                clip.new_tab();
             }
             std::fs::create_dir_all(clip.home.0.join(dir)).unwrap();
             clip.prepare(&format!("cd ~/{dir} && claude"), |app| app.model.active_pane().unwrap().agent);
@@ -148,6 +280,7 @@ fn agents(clip: &mut Clip, language: Language) {
             clip.set_agent(pid, status, screen);
             pid
         });
+    clip.add_section(work(language), &["my-app"]);
     clip.run(vec![key_event(CMD, Key::Num1)]);
     clip.settle("the first tab shows", |app| app.model.active == 0);
     assert_eq!(clip.statuses(), [Status::Working, Status::Working, Status::Idle]);
@@ -160,7 +293,7 @@ fn agents(clip: &mut Clip, language: Language) {
     let row = clip.find("api").center();
     clip.click(row);
     assert_eq!(clip.app.model.active, 1);
-    clip.glide(clip.crop.min + clip.crop.size() * vec2(0.55, 0.62));
+    clip.move_away();
     clip.pause(1.0);
     clip.type_answer();
     clip.set_agent(api, "busy", answered);
@@ -215,7 +348,7 @@ fn other_agents(clip: &mut Clip, language: Language) {
     clip.click(row);
     clip.settle("it is attached", |app| app.model.active_pane().unwrap().agent);
     assert_eq!((clip.app.model.tabs.len(), clip.app.model.others.len()), (2, 1));
-    clip.glide(clip.crop.min + clip.crop.size() * vec2(0.55, 0.62));
+    clip.move_away();
     clip.pause(0.8);
     let pid = clip.foreground();
     clip.show_screen(pid, question);
@@ -444,7 +577,7 @@ impl Clip {
             crop,
             settings,
             time: 0.0,
-            pointer: crop.min + crop.size() * vec2(0.55, 0.62),
+            pointer: resting_place(crop),
             pressed: false,
             modifiers: Modifiers::NONE,
             keys: None,
@@ -587,10 +720,43 @@ impl Clip {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, text).unwrap();
         }
+        self.go("my-app");
+    }
+
+    /// Goes to a directory in the home and clears the terminal, without recording.
+    fn go(&mut self, dir: &str) {
+        std::fs::create_dir_all(self.home.0.join(dir)).unwrap();
         // Also clears the scrollback, because a smaller font would show it.
-        self.prepare(r"cd ~/my-app && printf '\033[H\033[2J\033[3J'", |app| {
-            active_text(app).trim_start().starts_with("my-app")
+        self.prepare(&format!(r"cd ~/{dir} && printf '\033[H\033[2J\033[3J'"), |app| {
+            let tab = &app.model.tabs[app.model.active];
+            tab.label() == dir && active_text(app).trim_start().starts_with(dir)
         });
+    }
+
+    /// Opens a terminal in a new tab, without recording.
+    fn new_tab(&mut self) {
+        self.run(vec![key_event(CMD, Key::T)]);
+        self.settle("the shell starts", |app| active_text(app).contains(PROMPT));
+    }
+
+    /// Adds a section with these tabs, without recording.
+    fn add_section(&mut self, name: &str, tabs: &[&str]) {
+        let model = &mut self.app.model;
+        let section = model.add_section(None, name);
+        for name in tabs {
+            let tab = model.tabs.iter().find(|tab| tab.label() == *name).unwrap().id;
+            model.move_tab(tab, Some(section), None);
+        }
+        self.run(vec![]);
+    }
+
+    /// The sections and tabs in the sidebar, with one space per level.
+    fn tree(&self) -> Vec<String> {
+        let name = |item| match item {
+            Item::Section(section) => section.name.clone(),
+            Item::Tab(_, tab) => tab.label().to_owned(),
+        };
+        self.app.model.tree().into_iter().map(|(depth, item)| " ".repeat(depth) + &name(item)).collect()
     }
 
     /// Runs a command without recording.
@@ -665,6 +831,56 @@ impl Clip {
         self.shapes.iter().rev().find_map(find).unwrap_or_else(|| panic!("{text} is not visible"))
     }
 
+    /// Middle of the first row in the sidebar with this name.
+    fn row(&self, name: &str) -> Pos2 {
+        let sidebar = Rect::from_min_max(pos2(0.0, TITLE_BAR), pos2(SIDEBAR, self.size.y));
+        let find = |clipped: &ClippedShape| {
+            let Shape::Text(shape) = &clipped.shape else { return None };
+            let rect = shape.visual_bounding_rect();
+            (shape.galley.text() == name && sidebar.contains_rect(rect)).then(|| rect.center())
+        };
+        self.shapes.iter().find_map(find).unwrap_or_else(|| panic!("{name} is not in the sidebar"))
+    }
+
+    /// Clicks a button on the row of a section, counted from the right.
+    fn click_section_button(&mut self, name: &str, slot: u8) {
+        // The sidebar has a margin.
+        let right = SIDEBAR - 8.0;
+        let at = pos2(right - 12.0 - 18.0 * f32::from(slot), self.row(name).y);
+        self.click(at);
+    }
+
+    /// Types the name of a new section.
+    fn type_name(&mut self, name: &str) {
+        assert!(self.app.rename.is_some());
+        self.pause(0.4);
+        for c in name.chars() {
+            self.run(vec![Event::Text(c.into())]);
+            self.pause(0.1);
+        }
+        self.pause(0.2);
+        self.run(vec![key_event(Modifiers::NONE, Key::Enter)]);
+        self.pause(0.3);
+        assert!(self.app.rename.is_none());
+    }
+
+    /// Moves the pointer off the sidebar, where it would cover names and show hints.
+    fn move_away(&mut self) {
+        self.glide(resting_place(self.crop));
+    }
+
+    /// Drags the row with this name in the sidebar to `to`.
+    fn drag(&mut self, name: &str, to: Pos2) {
+        let from = self.row(name);
+        self.glide(from);
+        self.press(true);
+        self.pause(0.1);
+        self.glide(to);
+        self.pause(0.3);
+        self.press(false);
+        self.move_away();
+    }
+
     fn show_keys(&mut self, keys: &'static str, seconds: f64) {
         self.keys = Some((keys, self.time + seconds));
     }
@@ -717,6 +933,11 @@ impl Clip {
             self.pause(0.11);
         }
     }
+}
+
+/// Where the pointer does not cover text.
+fn resting_place(crop: Rect) -> Pos2 {
+    crop.min + crop.size() * vec2(0.55, 0.62)
 }
 
 /// Runs the settings as a window at the right of `crop`, like eframe does with a real one.
