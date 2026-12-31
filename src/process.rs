@@ -251,7 +251,7 @@ pub fn cwd(pid: i32) -> Option<PathBuf> {
     }
 }
 
-/// Automatic workspace name: "repository (branch)" inside a Git repository.
+/// Automatic tab name: "repository (branch)" inside a Git repository.
 pub fn auto_name(dir: &Path) -> String {
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
     if let Some(root) = dir.ancestors().find(|p| p.join(".git").exists()) {

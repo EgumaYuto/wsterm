@@ -2,44 +2,44 @@
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 
-use crate::model::{TermId, WsId};
+use crate::model::{TabId, TermId};
 
 /// Something in the sidebar that has a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Target {
-    Workspace(WsId),
+    Tab(TabId),
     Pane(TermId),
 }
 
-/// Run by `App::run`. Those about the active pane or workspace mean the one that is active when they run,
+/// Run by `App::run`. Those about the active pane or tab mean the one that is active when they run,
 /// because an earlier command of the same frame can change it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    /// Opens a terminal in a new workspace, in the directory of the active pane.
+    /// Opens a terminal in a new tab, in the directory of the active pane.
     Open,
-    /// Lets the user choose the directory for a new workspace.
+    /// Lets the user choose the directory for a new tab.
     OpenDirectory,
     /// Opens a terminal next to the active pane, in the same directory.
     Split,
     /// Closes the active pane.
     Close,
-    /// Closes a workspace with all its panes.
-    CloseWorkspace(WsId),
+    /// Closes a tab with all its panes.
+    CloseTab(TabId),
     /// Starts renaming the agent in the active pane, if there is one.
     RenameAgent,
-    /// Starts renaming the active workspace.
-    RenameWorkspace,
+    /// Starts renaming the active tab.
+    RenameTab,
     /// Lets the user type a new name in the sidebar.
     StartRename(Target),
     /// Gives the name the user typed. An empty one restores the automatic name.
     SetName(Target, String),
-    /// Selects the workspace at this index.
+    /// Selects the tab at this index.
     Select(usize),
-    /// Selects this pane and its workspace.
+    /// Selects this pane and its tab.
     Focus(TermId),
-    /// Opens the background session with this ID in a new workspace, or selects the pane that shows it.
+    /// Opens the background session with this ID in a new tab, or selects the pane that shows it.
     Attach(String),
-    CycleWorkspace(isize),
+    CycleTab(isize),
     CyclePane(isize),
     /// Collapses the list of agents outside cabostty, or shows it again.
     ToggleOthers,
@@ -69,13 +69,13 @@ pub fn shortcuts(ctx: &egui::Context) -> Vec<Command> {
     if hit(shift, Key::R) {
         commands.push(Command::RenameAgent);
     } else if hit(cmd, Key::R) {
-        commands.push(Command::RenameWorkspace);
+        commands.push(Command::RenameTab);
     }
     if hit(shift, Key::CloseBracket) || hit(shift, Key::CloseCurlyBracket) {
-        commands.push(Command::CycleWorkspace(1));
+        commands.push(Command::CycleTab(1));
     }
     if hit(shift, Key::OpenBracket) || hit(shift, Key::OpenCurlyBracket) {
-        commands.push(Command::CycleWorkspace(-1));
+        commands.push(Command::CycleTab(-1));
     }
     if hit(cmd, Key::CloseBracket) || hit(option, Key::ArrowRight) {
         commands.push(Command::CyclePane(1));
@@ -139,11 +139,11 @@ mod tests {
     fn each_shortcut_gives_one_command() {
         for (modifiers, key, command) in [
             (SHIFT, Key::R, Command::RenameAgent),
-            (CMD, Key::R, Command::RenameWorkspace),
-            (SHIFT, Key::CloseBracket, Command::CycleWorkspace(1)),
-            (SHIFT, Key::CloseCurlyBracket, Command::CycleWorkspace(1)),
-            (SHIFT, Key::OpenBracket, Command::CycleWorkspace(-1)),
-            (SHIFT, Key::OpenCurlyBracket, Command::CycleWorkspace(-1)),
+            (CMD, Key::R, Command::RenameTab),
+            (SHIFT, Key::CloseBracket, Command::CycleTab(1)),
+            (SHIFT, Key::CloseCurlyBracket, Command::CycleTab(1)),
+            (SHIFT, Key::OpenBracket, Command::CycleTab(-1)),
+            (SHIFT, Key::OpenCurlyBracket, Command::CycleTab(-1)),
             (CMD, Key::CloseBracket, Command::CyclePane(1)),
             (OPTION, Key::ArrowRight, Command::CyclePane(1)),
             (CMD, Key::OpenBracket, Command::CyclePane(-1)),
@@ -168,8 +168,7 @@ mod tests {
     #[test]
     fn the_order_does_not_depend_on_the_keys_pressed_first() {
         let keys = [(CMD, Key::Num1), (CMD, Key::W), (CMD, Key::T), (SHIFT, Key::CloseBracket), (CMD, Key::R)];
-        let commands =
-            [Command::RenameWorkspace, Command::CycleWorkspace(1), Command::Open, Command::Close, Command::Select(0)];
+        let commands = [Command::RenameTab, Command::CycleTab(1), Command::Open, Command::Close, Command::Select(0)];
         assert_eq!(pressed(&keys), commands);
     }
 }

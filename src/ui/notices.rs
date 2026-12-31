@@ -26,7 +26,7 @@ impl Notices<'_> {
         if let Some(target) = self.close_armed {
             let text = match target {
                 Target::Pane(_) => t!("notice.close_running"),
-                Target::Workspace(_) => t!("notice.close_workspace"),
+                Target::Tab(_) => t!("notice.close_tab"),
             };
             ui.colored_label(self.colors.accent, text);
         }

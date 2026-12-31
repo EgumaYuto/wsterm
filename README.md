@@ -44,7 +44,7 @@ You can also download the zip from [releases](https://github.com/cabostty/cabost
 
 ### Upgrading from wsterm
 
-cabostty was called wsterm before 0.2.0. wsterm does not update itself across the rename, so quit it and install cabostty as above. The first launch copies your settings and workspaces. Then remove the old app:
+cabostty was called wsterm before 0.2.0. wsterm does not update itself across the rename, so quit it and install cabostty as above. The first launch copies your settings and tabs. Then remove the old app:
 
 ```sh
 brew uninstall --cask egumayuto/wsterm/wsterm
@@ -80,11 +80,11 @@ mise exec -- cargo run --release
 
 ## Features
 
-- **[Automatic workspaces](docs/usage.md#workspaces-panes-and-agents)**: shells are grouped into workspaces named after the Git repository and branch, and the sidebar lists every running Claude Code.
-- **[Restoring](docs/usage.md#restoring-your-workspaces)**: your workspaces, panes and running Claude Code sessions come back at the next launch.
+- **[Automatic tabs](docs/usage.md#tabs-panes-and-agents)**: shells are grouped into tabs named after the Git repository and branch, and the sidebar lists every running Claude Code.
+- **[Restoring](docs/usage.md#restoring-your-tabs)**: your tabs, panes and running Claude Code sessions come back at the next launch.
 - **[Updates](docs/usage.md#updates)**: new versions are downloaded in the background and installed when you quit.
 - **[Settings](docs/usage.md#settings)**: themes, fonts, layout and language, in a window or in a configuration file.
-- **Keyboard shortcuts** for [opening](docs/usage.md#opening-terminals), [renaming](docs/usage.md#names), [switching](docs/usage.md#switching) and [closing](docs/usage.md#closing) workspaces and panes, and for [the terminal](docs/usage.md#the-terminal).
+- **Keyboard shortcuts** for [opening](docs/usage.md#opening-terminals), [renaming](docs/usage.md#names), [switching](docs/usage.md#switching) and [closing](docs/usage.md#closing) tabs and panes, and for [the terminal](docs/usage.md#the-terminal).
 
 ## Development
 

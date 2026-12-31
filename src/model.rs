@@ -1,10 +1,10 @@
-//! Workspace and agent state. Independent of the UI and the PTY.
+//! Tab and agent state. Independent of the UI and the PTY.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 pub type TermId = u64;
-pub type WsId = u64;
+pub type TabId = u64;
 
 /// How long a restored pane waits for Claude Code to start.
 const RESUME_TIMEOUT: Duration = Duration::from_secs(60);
@@ -45,7 +45,7 @@ pub struct Attached {
     pub name: Option<String>,
 }
 
-/// One terminal. The panes of a workspace are shown side by side.
+/// One terminal. The panes of a tab are shown side by side.
 #[derive(Debug, Clone)]
 pub struct Pane {
     pub id: TermId,
@@ -112,8 +112,8 @@ impl Pane {
 }
 
 #[derive(Debug, Clone)]
-pub struct Workspace {
-    pub id: WsId,
+pub struct Tab {
+    pub id: TabId,
     /// Name set by the user. If None, auto_name is used.
     pub name: Option<String>,
     /// Name derived from the repository or directory.
@@ -122,7 +122,7 @@ pub struct Workspace {
     pub active: usize,
 }
 
-impl Workspace {
+impl Tab {
     pub fn label(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.auto_name)
     }
@@ -130,13 +130,13 @@ impl Workspace {
 
 #[derive(Debug, Default)]
 pub struct Model {
-    pub workspaces: Vec<Workspace>,
+    pub tabs: Vec<Tab>,
     pub active: usize,
     /// Agents that run outside our panes.
     pub others: Vec<OtherAgent>,
     /// The user hid the list of the other agents.
     pub others_collapsed: bool,
-    next_ws: WsId,
+    next_tab: TabId,
 }
 
 fn clean(name: &str) -> Option<String> {
@@ -145,55 +145,55 @@ fn clean(name: &str) -> Option<String> {
 }
 
 impl Model {
-    /// New terminal: creates a workspace and puts the terminal in it.
-    pub fn open_in_new_workspace(&mut self, id: TermId, auto_name: &str) {
-        self.next_ws += 1;
+    /// New terminal: creates a tab and puts the terminal in it.
+    pub fn open_in_new_tab(&mut self, id: TermId, auto_name: &str) {
+        self.next_tab += 1;
         let (auto_name, panes) = (auto_name.to_owned(), vec![Pane::new(id)]);
-        self.workspaces.push(Workspace { id: self.next_ws, name: None, auto_name, panes, active: 0 });
-        self.active = self.workspaces.len() - 1;
+        self.tabs.push(Tab { id: self.next_tab, name: None, auto_name, panes, active: 0 });
+        self.active = self.tabs.len() - 1;
     }
 
     /// Splits the active pane and puts the new one on its right.
     pub fn split_active(&mut self, id: TermId) {
-        if let Some(ws) = self.workspaces.get_mut(self.active) {
-            let current = &mut ws.panes[ws.active];
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            let current = &mut tab.panes[tab.active];
             current.width /= 2.0;
             let pane = Pane { width: current.width, ..Pane::new(id) };
-            ws.active += 1;
-            ws.panes.insert(ws.active, pane);
+            tab.active += 1;
+            tab.panes.insert(tab.active, pane);
         }
     }
 
-    /// Focuses the next or previous pane of the current workspace.
+    /// Focuses the next or previous pane of the current tab.
     pub fn cycle_pane(&mut self, step: isize) {
-        if let Some(ws) = self.workspaces.get_mut(self.active) {
-            ws.active = (ws.active as isize + step).rem_euclid(ws.panes.len() as isize) as usize;
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.active = (tab.active as isize + step).rem_euclid(tab.panes.len() as isize) as usize;
         }
     }
 
-    /// Panes where Claude Code is running, with their workspaces.
-    pub fn agents(&self) -> impl Iterator<Item = (&Workspace, &Pane)> {
-        self.workspaces.iter().flat_map(|ws| ws.panes.iter().filter(|p| p.agent).map(move |p| (ws, p)))
+    /// Panes where Claude Code is running, with their tabs.
+    pub fn agents(&self) -> impl Iterator<Item = (&Tab, &Pane)> {
+        self.tabs.iter().flat_map(|tab| tab.panes.iter().filter(|p| p.agent).map(move |p| (tab, p)))
     }
 
     fn find(&self, id: TermId) -> Option<(usize, usize)> {
-        self.workspaces.iter().enumerate().find_map(|(w, ws)| ws.panes.iter().position(|t| t.id == id).map(|t| (w, t)))
+        self.tabs.iter().enumerate().find_map(|(t, tab)| tab.panes.iter().position(|p| p.id == id).map(|p| (t, p)))
     }
 
     pub fn pane_mut(&mut self, id: TermId) -> Option<&mut Pane> {
-        let (w, t) = self.find(id)?;
-        Some(&mut self.workspaces[w].panes[t])
+        let (t, p) = self.find(id)?;
+        Some(&mut self.tabs[t].panes[p])
     }
 
     /// The pane that shows this background session, or is about to.
     pub fn attached_to(&self, job: &str) -> Option<TermId> {
         let shows = |p: &&Pane| p.attached.as_ref().is_some_and(|a| a.job.as_deref() == Some(job));
-        self.workspaces.iter().flat_map(|ws| &ws.panes).find(shows).map(|p| p.id)
+        self.tabs.iter().flat_map(|tab| &tab.panes).find(shows).map(|p| p.id)
     }
 
     pub fn active_pane(&self) -> Option<&Pane> {
-        let ws = self.workspaces.get(self.active)?;
-        ws.panes.get(ws.active)
+        let tab = self.tabs.get(self.active)?;
+        tab.panes.get(tab.active)
     }
 
     pub fn active_term(&self) -> Option<TermId> {
@@ -201,24 +201,24 @@ impl Model {
     }
 
     pub fn focus(&mut self, id: TermId) {
-        if let Some((w, t)) = self.find(id) {
-            self.active = w;
-            self.workspaces[w].active = t;
+        if let Some((t, p)) = self.find(id) {
+            self.active = t;
+            self.tabs[t].active = p;
         }
     }
 
     pub fn set_auto_name(&mut self, id: TermId, name: String) {
-        if let Some((w, t)) = self.find(id)
-            && self.workspaces[w].active == t
+        if let Some((t, p)) = self.find(id)
+            && self.tabs[t].active == p
         {
-            self.workspaces[w].auto_name = name;
+            self.tabs[t].auto_name = name;
         }
     }
 
     /// An empty name restores the automatic one.
-    pub fn rename_workspace(&mut self, id: WsId, name: &str) {
-        if let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == id) {
-            ws.name = clean(name);
+    pub fn rename_tab(&mut self, id: TabId, name: &str) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+            tab.name = clean(name);
         }
     }
 
@@ -229,28 +229,28 @@ impl Model {
     }
 
     pub fn close(&mut self, id: TermId) {
-        let Some((w, t)) = self.find(id) else { return };
-        let ws = &mut self.workspaces[w];
-        ws.panes.remove(t);
-        if ws.active > t || (ws.active == ws.panes.len() && ws.active > 0) {
-            ws.active -= 1;
+        let Some((t, p)) = self.find(id) else { return };
+        let tab = &mut self.tabs[t];
+        tab.panes.remove(p);
+        if tab.active > p || (tab.active == tab.panes.len() && tab.active > 0) {
+            tab.active -= 1;
         }
-        if ws.panes.is_empty() {
-            self.workspaces.remove(w);
-            if self.active > w || (self.active == self.workspaces.len() && self.active > 0) {
+        if tab.panes.is_empty() {
+            self.tabs.remove(t);
+            if self.active > t || (self.active == self.tabs.len() && self.active > 0) {
                 self.active -= 1;
             }
         }
     }
 
     pub fn select(&mut self, index: usize) {
-        if index < self.workspaces.len() {
+        if index < self.tabs.len() {
             self.active = index;
         }
     }
 
     pub fn cycle(&mut self, step: isize) {
-        let n = self.workspaces.len() as isize;
+        let n = self.tabs.len() as isize;
         if n > 0 {
             self.active = (self.active as isize + step).rem_euclid(n) as usize;
         }
@@ -262,14 +262,14 @@ mod tests {
     use super::*;
 
     fn ids(m: &Model) -> Vec<Vec<TermId>> {
-        m.workspaces.iter().map(|w| w.panes.iter().map(|t| t.id).collect()).collect()
+        m.tabs.iter().map(|t| t.panes.iter().map(|p| p.id).collect()).collect()
     }
 
     #[test]
-    fn new_terminal_creates_workspace() {
+    fn new_terminal_creates_tab() {
         let mut m = Model::default();
-        m.open_in_new_workspace(1, "a");
-        m.open_in_new_workspace(2, "b");
+        m.open_in_new_tab(1, "a");
+        m.open_in_new_tab(2, "b");
         assert_eq!(ids(&m), [vec![1], vec![2]]);
         assert_eq!(m.active_term(), Some(2));
     }
@@ -277,13 +277,13 @@ mod tests {
     #[test]
     fn splits_to_the_right_of_the_active_pane() {
         let mut m = Model::default();
-        m.open_in_new_workspace(1, "a");
+        m.open_in_new_tab(1, "a");
         m.split_active(2);
         m.focus(1);
         m.split_active(3);
         assert_eq!(ids(&m), [vec![1, 3, 2]]);
         assert_eq!(m.active_term(), Some(3));
-        assert_eq!(m.workspaces[0].panes.iter().map(|p| p.width).collect::<Vec<_>>(), [0.25, 0.25, 0.5]);
+        assert_eq!(m.tabs[0].panes.iter().map(|p| p.width).collect::<Vec<_>>(), [0.25, 0.25, 0.5]);
         m.cycle_pane(-2);
         assert_eq!(m.active_term(), Some(2));
         m.cycle_pane(1);
@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn a_resumed_session_is_kept_until_claude_exits() {
         let mut m = Model::default();
-        m.open_in_new_workspace(1, "a");
+        m.open_in_new_tab(1, "a");
         let pane = m.pane_mut(1).unwrap();
         (pane.session, pane.resuming) = (Some("s1".into()), Some(Instant::now()));
         // The shell is still starting.
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn a_pane_shows_a_background_session_until_claude_exits() {
         let mut m = Model::default();
-        m.open_in_new_workspace(1, "a");
+        m.open_in_new_tab(1, "a");
         let review = Attached { job: Some("aaaa1111".into()), name: Some("Review".into()) };
         let pane = m.pane_mut(1).unwrap();
         (pane.attached, pane.resuming) = (Some(review.clone()), Some(Instant::now()));
@@ -340,13 +340,13 @@ mod tests {
     #[test]
     fn names_override_and_reset() {
         let mut m = Model::default();
-        m.open_in_new_workspace(1, "repo");
-        let ws = m.workspaces[0].id;
-        m.rename_workspace(ws, " ログイン修正 ");
+        m.open_in_new_tab(1, "repo");
+        let tab = m.tabs[0].id;
+        m.rename_tab(tab, " ログイン修正 ");
         m.set_auto_name(1, "other".into());
-        assert_eq!(m.workspaces[0].label(), "ログイン修正");
-        m.rename_workspace(ws, "  ");
-        assert_eq!(m.workspaces[0].label(), "other");
+        assert_eq!(m.tabs[0].label(), "ログイン修正");
+        m.rename_tab(tab, "  ");
+        assert_eq!(m.tabs[0].label(), "other");
 
         m.rename_agent(1, "reviewer");
         assert_eq!(m.active_pane().unwrap().agent_label(), "reviewer");
@@ -355,15 +355,15 @@ mod tests {
     #[test]
     fn close_keeps_a_valid_selection() {
         let mut m = Model::default();
-        m.open_in_new_workspace(1, "a");
+        m.open_in_new_tab(1, "a");
         m.split_active(2);
-        m.open_in_new_workspace(3, "b");
+        m.open_in_new_tab(3, "b");
         m.close(3);
         assert_eq!(m.active_term(), Some(2));
         m.close(1);
         assert_eq!(m.active_term(), Some(2));
         m.close(2);
         assert_eq!(m.active_term(), None);
-        assert!(m.workspaces.is_empty());
+        assert!(m.tabs.is_empty());
     }
 }

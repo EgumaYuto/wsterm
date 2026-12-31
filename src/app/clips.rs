@@ -84,7 +84,7 @@ fn panes(clip: &mut Clip, language: Language) {
     clip.pause(0.6);
     clip.shortcut("⌘T", CMD, Key::T);
     clip.pause(0.9);
-    clip.enter("cd ~/my-app", |app| app.model.workspaces[1].label() == "my-app");
+    clip.enter("cd ~/my-app", |app| app.model.tabs[1].label() == "my-app");
     clip.pause(0.5);
     clip.shortcut("⌘D", CMD, Key::D);
     clip.pause(0.9);
@@ -216,8 +216,8 @@ fn theme(clip: &mut Clip, _: Language) {
     clip.pause(0.6);
     clip.shortcut("⌘,", CMD, Key::Comma);
     clip.pause(0.8);
-    let tab = clip.find(t!("settings.colors")).center();
-    clip.click(tab);
+    let page = clip.find(t!("settings.colors")).center();
+    clip.click(page);
     clip.pause(0.4);
     for name in ["Dracula", "Gruvbox Dark", "Catppuccin Latte"] {
         let card = clip.find(name).center();

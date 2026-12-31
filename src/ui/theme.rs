@@ -27,7 +27,7 @@ pub fn visuals(c: &Colors) -> (Theme, Visuals) {
     }
     visuals.panel_fill = c.sidebar.gamma_multiply(c.background_opacity);
     visuals.override_text_color = Some(c.foreground);
-    // Marks the selected tab, items of lists, and text in fields. The terminal uses `c.selection` itself.
+    // Marks the selected page of the settings, items of lists, and text in fields. The terminal uses `c.selection` itself.
     visuals.selection.bg_fill = if contrast(c.selection, c.sidebar) < MIN_SELECTION { tint(0.25) } else { c.selection };
     visuals.selection.stroke.color = c.foreground;
     (theme, visuals)

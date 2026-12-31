@@ -1,4 +1,4 @@
-//! Saves and restores workspaces.
+//! Saves and restores tabs.
 
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
@@ -11,7 +11,9 @@ use crate::model::Model;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
-    pub workspaces: Vec<SavedWorkspace>,
+    /// Called workspaces until 0.2.2. The key stays, so that existing files can be read.
+    #[serde(rename = "workspaces")]
+    pub tabs: Vec<SavedTab>,
     pub active: usize,
     /// Offset from the configured font size (⌘+ / ⌘-).
     pub zoom: f32,
@@ -21,9 +23,9 @@ pub struct State {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct SavedWorkspace {
+pub struct SavedTab {
     pub name: Option<String>,
-    /// Called tabs until 0.1.9.
+    /// Called tabs until 0.1.9, and the key stays. These are not the tabs of today.
     #[serde(rename = "tabs")]
     pub panes: Vec<SavedPane>,
     pub active: usize,
@@ -46,9 +48,9 @@ fn full_width() -> f32 {
 
 impl State {
     pub fn capture(model: &Model, zoom: f32) -> Self {
-        let workspaces = model.workspaces.iter().map(|ws| SavedWorkspace {
-            name: ws.name.clone(),
-            panes: ws
+        let tabs = model.tabs.iter().map(|tab| SavedTab {
+            name: tab.name.clone(),
+            panes: tab
                 .panes
                 .iter()
                 .map(|t| SavedPane {
@@ -58,9 +60,9 @@ impl State {
                     width: t.width,
                 })
                 .collect(),
-            active: ws.active,
+            active: tab.active,
         });
-        Self { workspaces: workspaces.collect(), active: model.active, zoom, others_collapsed: model.others_collapsed }
+        Self { tabs: tabs.collect(), active: model.active, zoom, others_collapsed: model.others_collapsed }
     }
 }
 
@@ -80,7 +82,7 @@ pub fn import_from_wsterm(home: &Path) -> io::Result<()> {
 pub struct Store {
     dir: PathBuf,
     saved: Option<State>,
-    /// The file could not be read and is still there. Never overwrite it, since it may hold the user's workspaces.
+    /// The file could not be read and is still there. Never overwrite it, since it may hold the user's tabs.
     unreadable: bool,
     lock: File,
 }
@@ -158,10 +160,10 @@ mod tests {
     #[test]
     fn round_trip() {
         let mut m = Model::default();
-        m.open_in_new_workspace(1, "a");
+        m.open_in_new_tab(1, "a");
         m.split_active(2);
-        m.open_in_new_workspace(3, "b");
-        m.rename_workspace(m.workspaces[0].id, "ログイン修正");
+        m.open_in_new_tab(3, "b");
+        m.rename_tab(m.tabs[0].id, "ログイン修正");
         m.rename_agent(2, "レビュー担当");
         m.pane_mut(2).unwrap().cwd = Some("/tmp".into());
         m.pane_mut(2).unwrap().session = Some("s".into());
@@ -169,8 +171,8 @@ mod tests {
         m.others_collapsed = true;
         let state = State::capture(&m, 2.0);
         assert!(state.others_collapsed);
-        assert_eq!(state.workspaces[0].panes[1].cwd.as_deref(), Some(Path::new("/tmp")));
-        assert_eq!(state.workspaces[0].panes[1].session.as_deref(), Some("s"));
+        assert_eq!(state.tabs[0].panes[1].cwd.as_deref(), Some(Path::new("/tmp")));
+        assert_eq!(state.tabs[0].panes[1].session.as_deref(), Some("s"));
 
         let dir = temp("round-trip");
         let mut store = Store::open(&dir).unwrap().unwrap();
@@ -186,8 +188,37 @@ mod tests {
     fn reads_state_from_before_panes() {
         let json = r#"{"workspaces":[{"tabs":[{"cwd":"/a"},{"cwd":"/b"}],"active":1}]}"#;
         let state: State = serde_json::from_str(json).unwrap();
-        assert_eq!(state.workspaces[0].panes.iter().map(|p| p.width).collect::<Vec<_>>(), [1.0, 1.0]);
+        assert_eq!(state.tabs[0].panes.iter().map(|p| p.width).collect::<Vec<_>>(), [1.0, 1.0]);
         assert!(!state.others_collapsed);
+    }
+
+    #[test]
+    fn reads_and_writes_state_from_before_tabs() {
+        let json = r#"{"workspaces":[
+            {"name":"fix","tabs":[
+                {"cwd":"/a","agent_name":"helper","session":"s1","width":0.25},
+                {"cwd":"/b","agent_name":null,"session":null,"width":0.75}],"active":1},
+            {"name":null,"tabs":[{"cwd":null,"agent_name":null,"session":null,"width":1.0}],"active":0}],
+            "active":1,"zoom":2.0,"others_collapsed":true}"#;
+        let pane = |cwd: Option<&str>, agent: Option<&str>, session: Option<&str>, width| SavedPane {
+            cwd: cwd.map(PathBuf::from),
+            agent_name: agent.map(str::to_owned),
+            session: session.map(str::to_owned),
+            width,
+        };
+        let split = vec![pane(Some("/a"), Some("helper"), Some("s1"), 0.25), pane(Some("/b"), None, None, 0.75)];
+        let expected = State {
+            tabs: vec![
+                SavedTab { name: Some("fix".into()), panes: split, active: 1 },
+                SavedTab { name: None, panes: vec![pane(None, None, None, 1.0)], active: 0 },
+            ],
+            active: 1,
+            zoom: 2.0,
+            others_collapsed: true,
+        };
+        assert_eq!(serde_json::from_str::<State>(json).unwrap(), expected);
+        let json: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(serde_json::to_value(expected).unwrap(), json, "the format stays");
     }
 
     #[test]

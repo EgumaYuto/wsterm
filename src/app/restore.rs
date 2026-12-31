@@ -1,4 +1,4 @@
-//! Saving the workspaces, reopening them at the next start, and reopening sessions of Claude Code.
+//! Saving the tabs, reopening them at the next start, and reopening sessions of Claude Code.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -40,7 +40,7 @@ impl Storage {
 }
 
 impl App {
-    /// Reopens the previous workspaces. Shells start fresh, and Claude Code resumes its sessions.
+    /// Reopens the previous tabs. Shells start fresh, and Claude Code resumes its sessions.
     pub(super) fn restore(&mut self, ctx: &egui::Context) {
         let state = self.storage.load(self.paths.home.as_deref()).unwrap_or_else(|e| {
             self.error = Some(e);
@@ -49,7 +49,7 @@ impl App {
         self.zoom = state.zoom;
         self.model.others_collapsed = state.others_collapsed;
         let mut active = None;
-        for (i, saved) in state.workspaces.into_iter().enumerate() {
+        for (i, saved) in state.tabs.into_iter().enumerate() {
             let mut opened = Vec::new();
             let mut widths = Vec::new();
             for pane in saved.panes {
@@ -75,10 +75,10 @@ impl App {
             }
             let Some(&id) = opened.get(saved.active).or(opened.last()) else { continue };
             self.model.focus(id);
-            let ws = &mut self.model.workspaces[self.model.active];
-            ws.name = saved.name;
-            if let Some(dir) = &ws.panes[ws.active].cwd {
-                ws.auto_name = process::auto_name(dir);
+            let tab = &mut self.model.tabs[self.model.active];
+            tab.name = saved.name;
+            if let Some(dir) = &tab.panes[tab.active].cwd {
+                tab.auto_name = process::auto_name(dir);
             }
             if i == state.active {
                 active = Some(self.model.active);
@@ -98,7 +98,7 @@ impl App {
         }
     }
 
-    /// Shows a background session in a new workspace, or selects the pane that shows it already.
+    /// Shows a background session in a new tab, or selects the pane that shows it already.
     pub(super) fn attach(&mut self, ctx: &egui::Context, job: &str) {
         let Some(command) = process::attach_command(job) else { return };
         // The list may be out of date: the session can have ended, or have been opened by hand.
@@ -120,7 +120,7 @@ impl App {
 
     pub(super) fn save(&mut self) {
         // Keep the previous state if we are empty only because no shell could start.
-        if self.model.workspaces.is_empty() && !self.opened {
+        if self.model.tabs.is_empty() && !self.opened {
             return;
         }
         if let Err(e) = self.storage.save(State::capture(&self.model, self.zoom)) {
@@ -129,7 +129,7 @@ impl App {
     }
 }
 
-/// Where the first workspace opens when there is nothing to restore: `~/.cabostty/ws`, created if missing.
+/// Where the first tab opens when there is nothing to restore: `~/.cabostty/ws`, created if missing.
 pub fn first_dir(home: &Path) -> PathBuf {
     let dir = home.join(".cabostty/ws");
     if std::fs::create_dir_all(&dir).is_ok() { dir } else { home.to_owned() }

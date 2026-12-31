@@ -37,7 +37,7 @@ const POLL: Duration = Duration::from_millis(700);
 
 /// Files and directories outside the app that it uses. Tests use their own.
 struct Paths {
-    /// Holds the configuration, the saved state and the first workspace. None if `HOME` is not set.
+    /// Holds the configuration, the saved state and the first tab. None if `HOME` is not set.
     home: Option<PathBuf>,
     claude: Option<PathBuf>,
     /// Program to run in the terminals. None for the login shell of the user.
@@ -50,7 +50,7 @@ pub struct App {
     sessions: HashMap<TermId, Session>,
     views: HashMap<TermId, TermView>,
     next_id: TermId,
-    /// A shell has started since launch. Without one, having no workspaces does not mean that the user closed them.
+    /// A shell has started since launch. Without one, having no tabs does not mean that the user closed them.
     opened: bool,
     tx: mpsc::Sender<(TermId, TermEvent)>,
     rx: mpsc::Receiver<(TermId, TermEvent)>,
@@ -103,7 +103,7 @@ impl App {
             let wake = ctx.clone();
             app.updates = Updates::new(Updater::start(app.config.style.update.auto, move || wake.request_repaint()));
         }
-        if !app.model.workspaces.is_empty() {
+        if !app.model.tabs.is_empty() {
             return app;
         }
         app.open(ctx, app.paths.home.as_deref().map(first_dir), true);
@@ -119,7 +119,7 @@ impl App {
         self.zoom = self.font_size() - self.config.style.font.size;
     }
 
-    fn open(&mut self, ctx: &egui::Context, cwd: Option<PathBuf>, new_workspace: bool) -> Option<TermId> {
+    fn open(&mut self, ctx: &egui::Context, cwd: Option<PathBuf>, new_tab: bool) -> Option<TermId> {
         self.next_id += 1;
         let id = self.next_id;
         let size = self
@@ -135,8 +135,8 @@ impl App {
                 self.opened = true;
                 self.sessions.insert(id, session);
                 self.views.insert(id, TermView::default());
-                if new_workspace {
-                    self.model.open_in_new_workspace(id, &name);
+                if new_tab {
+                    self.model.open_in_new_tab(id, &name);
                 } else {
                     self.model.split_active(id);
                 }
@@ -152,7 +152,7 @@ impl App {
         }
     }
 
-    /// Lets the user choose a directory and opens it in a new workspace. Blocks until the dialog closes.
+    /// Lets the user choose a directory and opens it in a new tab. Blocks until the dialog closes.
     fn open_directory(&mut self, ctx: &egui::Context) {
         let mut dialog =
             rfd::FileDialog::new().set_title(t!("sidebar.choose_directory")).set_can_create_directories(true);
@@ -175,13 +175,13 @@ impl App {
         self.views.remove(&id);
     }
 
-    /// Closes a pane, or a workspace with all its panes. Asks for a second try while Claude Code runs in it.
+    /// Closes a pane, or a tab with all its panes. Asks for a second try while Claude Code runs in it.
     fn request_close(&mut self, target: Target) {
         let panes: Vec<_> = match target {
             Target::Pane(id) => self.model.pane_mut(id).map(|p| (p.id, p.agent)).into_iter().collect(),
-            Target::Workspace(id) => {
-                let ws = self.model.workspaces.iter().find(|w| w.id == id);
-                ws.into_iter().flat_map(|w| &w.panes).map(|p| (p.id, p.agent)).collect()
+            Target::Tab(id) => {
+                let tab = self.model.tabs.iter().find(|t| t.id == id);
+                tab.into_iter().flat_map(|t| &t.panes).map(|p| (p.id, p.agent)).collect()
             }
         };
         if panes.iter().any(|p| p.1) && self.close_armed() != Some(target) {
@@ -199,15 +199,15 @@ impl App {
     }
 
     fn exists(&self, target: Target) -> bool {
-        self.model.workspaces.iter().any(|ws| match target {
-            Target::Workspace(id) => ws.id == id,
-            Target::Pane(id) => ws.panes.iter().any(|pane| pane.id == id),
+        self.model.tabs.iter().any(|tab| match target {
+            Target::Tab(id) => tab.id == id,
+            Target::Pane(id) => tab.panes.iter().any(|pane| pane.id == id),
         })
     }
 
     fn start_rename(&mut self, target: Target) {
         let text = match target {
-            Target::Workspace(id) => self.model.workspaces.iter().find(|w| w.id == id).map(|w| w.label().to_owned()),
+            Target::Tab(id) => self.model.tabs.iter().find(|t| t.id == id).map(|t| t.label().to_owned()),
             Target::Pane(id) => self.model.pane_mut(id).map(|t| t.agent_label().to_owned()),
         };
         self.rename = text.map(|text| Rename::new(target, text));
@@ -217,7 +217,7 @@ impl App {
     fn cancel_stale_rename(&mut self, ctx: &egui::Context) {
         let Some(rename) = &self.rename else { return };
         let shown = match rename.target() {
-            Target::Workspace(id) => self.model.workspaces.iter().any(|w| w.id == id),
+            Target::Tab(id) => self.model.tabs.iter().any(|t| t.id == id),
             Target::Pane(id) => self.model.agents().any(|(_, pane)| pane.id == id),
         };
         if !shown {
@@ -258,7 +258,7 @@ impl App {
         }
     }
 
-    /// Checks foreground processes to track Claude Code starting and stopping, and to update workspace names.
+    /// Checks foreground processes to track Claude Code starting and stopping, and to update tab names.
     fn poll_processes(&mut self) {
         let running = self.paths.claude.as_deref().map(process::sessions_in).unwrap_or_default();
         // What the panes show: IDs of their own sessions, and processes of attached ones.
@@ -314,24 +314,24 @@ impl App {
                     self.request_close(Target::Pane(id));
                 }
             }
-            Command::CloseWorkspace(id) => self.request_close(Target::Workspace(id)),
+            Command::CloseTab(id) => self.request_close(Target::Tab(id)),
             Command::RenameAgent => {
                 if let Some(pane) = self.model.active_pane().filter(|t| t.agent) {
                     self.start_rename(Target::Pane(pane.id));
                 }
             }
-            Command::RenameWorkspace => {
-                if let Some(ws) = self.model.workspaces.get(self.model.active) {
-                    self.start_rename(Target::Workspace(ws.id));
+            Command::RenameTab => {
+                if let Some(tab) = self.model.tabs.get(self.model.active) {
+                    self.start_rename(Target::Tab(tab.id));
                 }
             }
             Command::StartRename(target) => self.start_rename(target),
-            Command::SetName(Target::Workspace(id), name) => self.model.rename_workspace(id, &name),
+            Command::SetName(Target::Tab(id), name) => self.model.rename_tab(id, &name),
             Command::SetName(Target::Pane(id), name) => self.model.rename_agent(id, &name),
             Command::Select(index) => self.model.select(index),
             Command::Focus(id) => self.model.focus(id),
             Command::Attach(job) => self.attach(ctx, &job),
-            Command::CycleWorkspace(step) => self.model.cycle(step),
+            Command::CycleTab(step) => self.model.cycle(step),
             Command::CyclePane(step) => self.model.cycle_pane(step),
             Command::ToggleOthers => self.model.others_collapsed = !self.model.others_collapsed,
             Command::SetWidths(widths) => {
@@ -382,7 +382,7 @@ impl App {
             }
         }
         // If no shell could start, stay open to show why until the user dismisses it.
-        if self.model.workspaces.is_empty() && (self.opened || self.error.is_none()) {
+        if self.model.tabs.is_empty() && (self.opened || self.error.is_none()) {
             self.save();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -394,7 +394,7 @@ impl App {
         // does not reach the terminal in the same frame.
         let focused = self.rename.is_none();
         self.cancel_stale_rename(ui.ctx());
-        let title = self.model.workspaces.get(self.model.active).map_or_else(String::new, |ws| ws.label().to_owned());
+        let title = self.model.tabs.get(self.model.active).map_or_else(String::new, |tab| tab.label().to_owned());
         let fill = ui.visuals().panel_fill;
         title_bar(ui, &title, fill, self.config.style.colors.muted, |ui| self.update_button(ui));
         if let Err(e) = self.config.settings_window(&ui.ctx().clone(), self.paths.home.as_deref()) {
@@ -424,8 +424,8 @@ impl App {
             config_error: self.config.error.as_deref(),
             error: self.error.as_deref(),
         };
-        let panes = self.model.workspaces.get(self.model.active).map(|workspace| Panes {
-            workspace,
+        let panes = self.model.tabs.get(self.model.active).map(|tab| Panes {
+            tab,
             sessions: &mut self.sessions,
             views: &mut self.views,
             style: &self.config.style,
@@ -504,7 +504,7 @@ mod tests {
             std::fs::write(dir.join("config.toml"), format!("[claude]\nresume = false\n{config}")).unwrap();
         }
 
-        /// Where the first workspace opens.
+        /// Where the first tab opens.
         fn first_dir(&self) -> PathBuf {
             self.0.join(".cabostty/ws")
         }
@@ -657,7 +657,7 @@ mod tests {
             }
         }
 
-        /// Position of a workspace in the sidebar.
+        /// Position of a tab in the sidebar.
         fn row(&mut self, label: &str) -> Pos2 {
             self.frame(vec![]);
             // The title bar shows the label too.
@@ -666,7 +666,7 @@ mod tests {
             row.unwrap_or_else(|| panic!("{label} is not in {:?}", self.texts)).1.center()
         }
 
-        /// Clicks the × of a workspace, which shows while the pointer is on its row.
+        /// Clicks the × of a tab, which shows while the pointer is on its row.
         fn click_close(&mut self, label: &str) {
             let row = self.row(label);
             self.frame(vec![Event::PointerMoved(row)]);
@@ -675,22 +675,22 @@ mod tests {
             self.click(cross);
         }
 
-        /// Renames the active workspace.
+        /// Renames the active tab.
         fn rename(&mut self, name: &str) {
             self.press(CMD, Key::R);
             self.enter(name);
-            assert_eq!(self.app.model.workspaces[self.app.model.active].name.as_deref(), Some(name));
+            assert_eq!(self.app.model.tabs[self.app.model.active].name.as_deref(), Some(name));
         }
 
-        /// Terminals by workspace.
+        /// Terminals by tab.
         fn ids(&self) -> Vec<Vec<TermId>> {
-            self.app.model.workspaces.iter().map(|w| w.panes.iter().map(|p| p.id).collect()).collect()
+            self.app.model.tabs.iter().map(|t| t.panes.iter().map(|p| p.id).collect()).collect()
         }
 
-        /// Index of the active workspace and of its active pane.
+        /// Index of the active tab and of its active pane.
         fn active(&self) -> (usize, usize) {
             let model = &self.app.model;
-            (model.active, model.workspaces[model.active].active)
+            (model.active, model.tabs[model.active].active)
         }
 
         fn size(&self, id: TermId) -> Size {
@@ -714,7 +714,7 @@ mod tests {
     }
 
     #[test]
-    fn starts_with_one_workspace() {
+    fn starts_with_one_tab() {
         let home = Home::new("start");
         home.configure("[font]\nsize = 20");
         let mut h = Harness::start(home);
@@ -750,13 +750,13 @@ mod tests {
         assert_eq!(h.ids(), [[2]]);
         assert!(!h.closing);
         h.press(CMD, Key::W);
-        assert!(h.app.model.workspaces.is_empty() && h.app.sessions.is_empty() && h.app.views.is_empty());
+        assert!(h.app.model.tabs.is_empty() && h.app.sessions.is_empty() && h.app.views.is_empty());
         h.frame(vec![]);
         assert!(h.closing, "the window closes with the last terminal");
     }
 
     #[test]
-    fn shortcuts_switch_workspaces_and_panes() {
+    fn shortcuts_switch_tabs_and_panes() {
         let mut h = Harness::new("switch");
         h.press(CMD, Key::T);
         h.press(CMD, Key::T);
@@ -871,7 +871,7 @@ mod tests {
         assert!(h.app.rename.is_some(), "a double click starts renaming");
         h.frame(vec![]);
         h.enter("third");
-        let labels = |h: &Harness| h.app.model.workspaces.iter().map(|w| w.label().to_owned()).collect::<Vec<_>>();
+        let labels = |h: &Harness| h.app.model.tabs.iter().map(|t| t.label().to_owned()).collect::<Vec<_>>();
         assert!(h.app.rename.is_none());
         assert_eq!(labels(&h), ["third", "second"]);
 
@@ -910,7 +910,7 @@ mod tests {
         h.press(CMD, Key::T);
         assert_eq!(h.active(), (1, 0));
 
-        // Below its workspace.
+        // Below its tab.
         let row = h.row("helper");
         h.click(row);
         assert_eq!(h.active(), (0, 0));
@@ -944,16 +944,16 @@ mod tests {
         h.wait_for_shell();
         assert_eq!(h.ids(), [vec![1, 2, 3], vec![4]]);
 
-        // The agent runs in the middle pane, while the focus is there, next to it or in another workspace.
+        // The agent runs in the middle pane, while the focus is there, next to it or in another tab.
         for focused in [2, 3, 4] {
             h.app.model.focus(focused);
             h.poll();
             let layout = |app: &App| {
                 let of_pane = |p: &crate::model::Pane| (p.id, p.width);
-                let workspaces = app.model.workspaces.iter();
-                let workspaces = workspaces
-                    .map(|w| (w.id, w.label().to_owned(), w.active, w.panes.iter().map(of_pane).collect::<Vec<_>>()));
-                (app.model.active, workspaces.collect::<Vec<_>>())
+                let tabs = app.model.tabs.iter();
+                let tabs = tabs
+                    .map(|t| (t.id, t.label().to_owned(), t.active, t.panes.iter().map(of_pane).collect::<Vec<_>>()));
+                (app.model.active, tabs.collect::<Vec<_>>())
             };
             let before = layout(&h.app);
             assert_eq!(before.1[0].3, [(1, 0.5), (2, 0.25), (3, 0.25)]);
@@ -964,7 +964,7 @@ mod tests {
                 h.poll();
                 assert_eq!(layout(&h.app), before, "after a start with the focus in {focused}");
 
-                // Below its workspace, and in the list of agents by the name of the workspace.
+                // Below its tab, and in the list of agents by the name of the tab.
                 let y = |text: &str, last: bool| {
                     let mut rows =
                         h.texts.iter().filter(|(t, rect)| t == text && rect.right() < 300.0 && rect.top() > 28.0);
@@ -1169,7 +1169,7 @@ mod tests {
 
         // Nothing resumes it at the next start.
         h.poll();
-        assert!(State::capture(&h.app.model, 0.0).workspaces[1].panes[0].session.is_none());
+        assert!(State::capture(&h.app.model, 0.0).tabs[1].panes[0].session.is_none());
 
         // The first try only asks.
         h.press(CMD, Key::W);
@@ -1193,7 +1193,7 @@ mod tests {
         h.frame(vec![]);
         let row = h.row("cccc3333");
         h.click(row);
-        // The new workspace moves the list down, so another row is under the pointer now.
+        // The new tab moves the list down, so another row is under the pointer now.
         h.frame(vec![]);
         h.click_again(row);
         assert_eq!(h.ids(), [[1], [2]]);
@@ -1249,14 +1249,14 @@ mod tests {
     }
 
     #[test]
-    fn renaming_ends_when_the_last_shell_of_the_workspace_exits() {
-        let mut h = Harness::new("rename-workspace");
+    fn renaming_ends_when_the_last_shell_of_the_tab_exits() {
+        let mut h = Harness::new("rename-tab");
         h.press(CMD, Key::T);
         h.wait_for_shell();
         h.press(CMD, Key::R);
         assert!(h.app.rename.is_some());
         h.kill();
-        h.wait("the workspace closed", |app| app.model.workspaces.len() == 1);
+        h.wait("the tab closed", |app| app.model.tabs.len() == 1);
         assert!(h.app.rename.is_none());
 
         h.wait_for_shell();
@@ -1294,8 +1294,8 @@ mod tests {
     }
 
     #[test]
-    fn closing_a_workspace_with_a_running_agent_takes_two_tries() {
-        let mut h = Harness::new("agent-workspace");
+    fn closing_a_tab_with_a_running_agent_takes_two_tries() {
+        let mut h = Harness::new("agent-tab");
         h.press(CMD, Key::T);
         h.run_claude();
         h.rename("busy");
@@ -1307,7 +1307,7 @@ mod tests {
 
     impl Harness {
         fn widths(&self) -> Vec<f32> {
-            self.app.model.workspaces[self.app.model.active].panes.iter().map(|p| p.width).collect()
+            self.app.model.tabs[self.app.model.active].panes.iter().map(|p| p.width).collect()
         }
 
         /// A point on the divider of two panes. The panes start at the sidebar and end at the window.
@@ -1451,9 +1451,9 @@ mod tests {
         h.press(CMD, Key::Plus);
 
         let before = State::capture(&h.app.model, h.app.zoom);
-        let saved = &before.workspaces;
+        let saved = &before.tabs;
         assert_eq!(
-            saved.iter().map(|w| w.name.as_deref()).collect::<Vec<_>>(),
+            saved.iter().map(|t| t.name.as_deref()).collect::<Vec<_>>(),
             [Some("left alone"), Some("split"), None]
         );
         assert_eq!(saved[1].panes.iter().map(|p| p.width).collect::<Vec<_>>(), [0.25, 0.25, 0.5]);
@@ -1479,7 +1479,7 @@ mod tests {
         let paths = Paths { home: Some(first.home.0.clone()), claude: None, shell: Some(first.home.shell()) };
         let mut second = App::start(&ctx, paths);
         assert!(first.app.storage.owned() && !second.storage.owned());
-        assert_eq!(second.model.workspaces.iter().map(|w| w.name.as_deref()).collect::<Vec<_>>(), [None]);
+        assert_eq!(second.model.tabs.iter().map(|t| t.name.as_deref()).collect::<Vec<_>>(), [None]);
         second.zoom_by(1.0);
         second.save();
         assert_eq!(second.error, None);
@@ -1510,7 +1510,7 @@ mod tests {
             let Harness { app, home, .. } = h;
             drop(app);
             let mut store = Store::open(&Store::dir_in(&home.0)).unwrap().unwrap();
-            assert_eq!(store.load().unwrap(), State::default(), "{test}: the closed workspace comes back");
+            assert_eq!(store.load().unwrap(), State::default(), "{test}: the closed tab comes back");
         }
     }
 
@@ -1531,7 +1531,7 @@ mod tests {
         let mut h = Harness { app, ctx, time: 0.0, texts: vec![], crosses: vec![], closing: false, home };
         h.poll();
         h.poll();
-        assert!(h.app.model.workspaces.is_empty() && !h.closing);
+        assert!(h.app.model.tabs.is_empty() && !h.closing);
         let error = h.app.error.clone().unwrap();
         assert!(h.texts.iter().any(|(text, _)| *text == error), "{error} is not in {:?}", h.texts);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
