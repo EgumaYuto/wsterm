@@ -267,3 +267,43 @@ fn color(ui: &mut Ui, value: &mut Color32) {
         *value = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::theme::{contrast, visuals};
+
+    /// Backgrounds that the row of tabs draws. Only the selected tab has one.
+    fn tab_fills(colors: &Colors, tab: Tab) -> Vec<Color32> {
+        let ctx = egui::Context::default();
+        let (theme, visuals) = visuals(colors);
+        ctx.set_theme(theme);
+        ctx.set_visuals_of(theme, visuals);
+        let mut settings = Settings { families: BTreeSet::new(), tab };
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| settings.tabs(ui));
+        output.textures_delta.clear();
+        let fills = output.shapes.drain(..).filter_map(|clipped| match clipped.shape {
+            egui::Shape::Rect(rect) if rect.fill != Color32::TRANSPARENT => Some(rect.fill),
+            _ => None,
+        });
+        fills.collect()
+    }
+
+    #[test]
+    fn the_selected_tab_stands_out_in_all_themes() {
+        for theme in &THEMES {
+            let colors = theme.colors();
+            // Also with a custom selection that is the same as the window.
+            for selection in [colors.selection, colors.sidebar] {
+                let colors = Colors { selection, ..colors.clone() };
+                let window = visuals(&colors).1.window_fill;
+                for tab in [Tab::Appearance, Tab::Colors, Tab::General] {
+                    let fills = tab_fills(&colors, tab);
+                    assert_eq!(fills.len(), 1, "{}: {fills:?}", theme.name);
+                    let ratio = contrast(fills[0], window);
+                    assert!(ratio >= 1.25, "{} with {selection:?}: {ratio}", theme.name);
+                }
+            }
+        }
+    }
+}
