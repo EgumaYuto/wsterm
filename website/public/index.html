@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wsterm: a macOS terminal for Claude Code</title>
+<meta name="description" content="A macOS terminal for working alongside Claude Code. See which agents need you, and get your workspaces and sessions back at every launch.">
+<meta property="og:title" content="wsterm">
+<meta property="og:description" content="A macOS terminal for working alongside Claude Code.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#fab387">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root { color-scheme: light; --peach: #fab387; --ink: #1e1e2e; --soft: #55556b; --line: #dcdce6; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace }
+* { box-sizing: border-box; min-width: 0 }
+html { scroll-behavior: smooth }
+body { margin: 0; background: #fff; color: var(--ink); font: 17px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif; overflow-x: clip }
+a { color: inherit; text-underline-offset: 3px }
+:focus-visible { outline: 3px solid #1e66f5; outline-offset: 2px }
+h1, h2, h3, p { margin: 0 }
+h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1.05; letter-spacing: -.025em; text-wrap: balance }
+h2 { font-size: clamp(27px, 3.4vw, 38px); line-height: 1.1; letter-spacing: -.02em; text-wrap: balance }
+h3 { font-size: 20px; line-height: 1.3 }
+button { font-family: inherit; cursor: pointer }
+code, pre, kbd { font-family: var(--mono) }
+.wrap { width: min(1160px, 100% - 40px); margin-inline: auto }
+section { padding-block: clamp(56px, 8vw, 104px) }
+.note { font-size: 14px }
+
+header { background: var(--peach) }
+nav { display: flex; align-items: center; gap: 24px; padding-block: 18px }
+nav strong { display: flex; align-items: center; gap: 8px; font-size: 20px; margin-right: auto }
+nav a { font-weight: 600; font-size: 16px; padding-block: 10px }
+.intro { display: grid; grid-template-columns: 1.1fr 1fr; gap: 28px 56px; align-items: end; padding-block: clamp(28px, 4vw, 52px) }
+.intro p { margin-top: 18px; font-size: 19px; max-width: 34em }
+.intro .note { font-size: 14px; margin-top: 10px }
+
+.cmd { position: relative; background: var(--ink); color: #cdd6f4; border-radius: 12px }
+.cmd pre { margin: 0; padding: 60px 20px 18px; overflow-x: auto; font-size: 13px; line-height: 1.75 }
+.cmd button { position: absolute; top: 8px; right: 8px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 8px; background: #45475a; color: #fff; font-size: 14px; font-weight: 600 }
+.cmd button:hover { background: #585b70 }
+
+.stage { background: linear-gradient(var(--peach) 50%, #fff 50%) }
+.app { background: var(--bg); color: var(--fg); border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px #0003, 0 28px 60px #5a240e55; font-size: 14px }
+.bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 9px 12px; background: var(--side); color: var(--muted); font-size: 13px }
+.lights { display: flex; gap: 8px }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57 }
+.lights i:nth-child(2) { background: #febc2e }
+.lights i:nth-child(3) { background: #28c840 }
+.bar b { justify-self: end; color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); padding: 2px 9px; border-radius: 5px; font-weight: 500 }
+.body { display: grid; grid-template-columns: 236px 1fr; min-height: 400px }
+.side { background: var(--side); padding: 12px 8px }
+.side p { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; padding: 4px 8px }
+.side p:not(:first-child) { margin-top: 18px }
+.side button { display: block; width: 100%; min-height: 44px; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font-size: 14px; line-height: 1.5; text-align: left }
+.side button:hover { background: color-mix(in srgb, var(--fg) 6%, transparent) }
+.side button[aria-pressed=true] { background: color-mix(in srgb, var(--fg) 12%, transparent) }
+.side strong, .side small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.side small { color: var(--muted); font-size: 13px }
+.dot::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--c); margin-right: 7px; vertical-align: 1px }
+.agent small { padding-left: 14px }
+.term { margin: 0; padding: 16px 18px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere }
+.term i { font-style: normal; color: var(--muted) }
+.term b { font-weight: 400; color: var(--accent) }
+.term u { text-decoration: none; color: var(--green) }
+.term s { text-decoration: none; color: var(--blue) }
+.themes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px }
+.themes button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px 0 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); font-size: 15px }
+.themes button[aria-pressed=true] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink) }
+.themes span { width: 24px; height: 24px; border-radius: 6px; border: 5px solid; box-shadow: 0 0 0 1px #0002 }
+.stage .note { color: var(--soft); margin-top: 14px }
+
+.status { display: grid; grid-template-columns: 1fr 1.25fr; gap: 32px 72px; align-items: center }
+.status p { margin-top: 16px; color: var(--soft) }
+dl { margin: 0; border-top: 1px solid var(--line) }
+dl div { display: grid; grid-template-columns: 210px 1fr; gap: 4px 20px; padding: 18px 0; border-bottom: 1px solid var(--line) }
+dt { font-weight: 650; display: flex; align-items: center; gap: 10px }
+dt::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: var(--c); flex: none }
+dd { margin: 0; color: var(--soft) }
+
+.dark { background: var(--ink); color: #eceefa }
+.back { display: grid; grid-template-columns: repeat(3, 1fr); gap: 36px 48px; margin-top: 44px }
+.back p { margin-top: 8px; color: #b6bbd3 }
+.back h3 { color: var(--peach) }
+
+.keys { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 48px; margin-top: 32px }
+.keys div { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line) }
+kbd { flex: none; background: #f0f0f6; border-radius: 6px; padding: 3px 9px; font-size: 15px }
+
+#install { background: #fde6d6 }
+.ways { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 40px; margin-top: 32px }
+.ways .cmd { margin-top: 14px }
+.ways p { margin-top: 12px }
+.req { margin-top: 32px; max-width: 44em }
+
+footer { background: var(--ink); color: #cdd6f4; padding-block: 28px; font-size: 15px }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px }
+footer .wrap > * { padding-block: 10px }
+footer span { margin-right: auto }
+
+@media (max-width: 860px) {
+  .intro, .status, .ways { grid-template-columns: 1fr }
+  .back, .keys { grid-template-columns: 1fr 1fr }
+  .body { grid-template-columns: 210px 1fr }
+}
+@media (max-width: 560px) {
+  nav { gap: 18px }
+  .opt { display: none }
+  .body, .back, .keys { grid-template-columns: 1fr }
+  .term { min-height: 300px }
+  dl div { grid-template-columns: 1fr }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } }
+</style>
+</head>
+<body>
+<header>
+  <nav class="wrap">
+    <strong><img src="icon.svg" width="40" height="40" alt="">wsterm</strong>
+    <a class="opt" href="https://github.com/EgumaYuto/wsterm/blob/main/docs/usage.md">Guide</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/EgumaYuto/wsterm">GitHub</a>
+  </nav>
+  <div class="wrap intro">
+    <div>
+      <h1>A macOS terminal for working alongside Claude Code</h1>
+      <p>Run several agents at once, see which one needs your answer, and pick up where you left off after a restart.</p>
+    </div>
+    <div>
+      <div class="cmd"><pre tabindex="0">brew tap EgumaYuto/wsterm https://github.com/EgumaYuto/wsterm
+brew install --cask egumayuto/wsterm/wsterm
+open -a wsterm</pre><button type="button" aria-live="polite">Copy</button></div>
+      <p class="note">Free and open source. macOS 11 or later, Apple silicon and Intel.</p>
+    </div>
+  </div>
+</header>
+
+<main>
+<div class="stage">
+  <div class="wrap">
+    <div class="app" id="app" role="group" aria-label="Illustration of the wsterm window">
+      <div class="bar"><span class="lights"><i></i><i></i><i></i></span><span id="title"></span><b>Update</b></div>
+      <div class="body">
+        <div class="side">
+          <p><span>Workspaces</span><span aria-hidden="true">+</span></p>
+          <button type="button" data-ws="0"><strong>shop-api (fix-login)</strong><small class="dot" style="--c:var(--accent)">Needs your answer</small></button>
+          <button type="button" data-ws="1"><strong>shop-web</strong><small class="dot" style="--c:var(--blue)">Working</small></button>
+          <button type="button" data-ws="2"><strong>notes</strong></button>
+          <p><span>Agents</span></p>
+          <button type="button" class="agent" data-ws="0"><span class="dot" style="--c:var(--accent)">shop-api (fix-login)</span><small>Needs your answer · Fix login</small></button>
+          <button type="button" class="agent" data-ws="1"><span class="dot" style="--c:var(--blue)">shop-web</span><small>Working · Update tests</small></button>
+        </div>
+        <pre class="term" id="term"></pre>
+      </div>
+    </div>
+    <div class="themes" id="themes" role="group" aria-label="Color theme of the illustration"></div>
+    <p class="note">An illustration with sample projects. Click a workspace to switch, or try one of the nine built-in themes.</p>
+  </div>
+</div>
+
+<section>
+  <div class="wrap status">
+    <div>
+      <h2>Know which agent is waiting for you</h2>
+      <p>Run <code>claude</code> as usual. wsterm notices it and lists it in the sidebar with its status. Click an agent to jump to it.</p>
+      <p>It adds no hooks and changes no Claude Code settings.</p>
+    </div>
+    <dl>
+      <div style="--c:#fab387"><dt>Needs your answer</dt><dd>Claude Code is waiting for you.</dd></div>
+      <div style="--c:#89b4fa"><dt>Working</dt><dd>Claude Code is busy.</dd></div>
+      <div style="--c:#a6e3a1"><dt>Idle</dt><dd>It is ready for the next prompt.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="dark">
+  <div class="wrap">
+    <h2>Workspaces that look after themselves</h2>
+    <div class="back">
+      <div><h3>Each agent gets its own</h3><p>Start Claude Code in a workspace with several panes, and that pane moves into a workspace of its own.</p></div>
+      <div><h3>Named after your branch</h3><p>Workspaces take the name of the Git repository and branch, and follow you as you change directory. A name you set yourself stays.</p></div>
+      <div><h3>Back after a restart</h3><p>Workspaces, panes and directories are restored at launch. Claude Code sessions that were running resume in the same panes.</p></div>
+      <div><h3>Updates itself</h3><p>New versions download and are verified in the background, then install when you quit. You can turn this off.</p></div>
+      <div><h3>Settings you can see</h3><p>Change the theme, font and layout in a window and see the result immediately, or edit one TOML file by hand.</p></div>
+      <div><h3>English and Japanese</h3><p>The interface comes in both languages, and Japanese input methods work as usual.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>A few keys to start with</h2>
+    <div class="keys">
+      <div>New workspace <kbd>⌘T</kbd></div>
+      <div>Open a directory <kbd>⌘O</kbd></div>
+      <div>Split the pane <kbd>⌘D</kbd></div>
+      <div>Switch workspace <kbd>⌘1–9</kbd></div>
+      <div>Rename workspace <kbd>⌘R</kbd></div>
+      <div>New line in Claude Code <kbd>⇧Enter</kbd></div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <h2>Install wsterm</h2>
+    <div class="ways">
+      <div>
+        <h3>With Homebrew</h3>
+        <div class="cmd"><pre tabindex="0">brew tap EgumaYuto/wsterm https://github.com/EgumaYuto/wsterm
+brew install --cask egumayuto/wsterm/wsterm
+open -a wsterm</pre><button type="button" aria-live="polite">Copy</button></div>
+      </div>
+      <div>
+        <h3>Without Homebrew</h3>
+        <div class="cmd"><pre tabindex="0">curl -fsSL https://raw.githubusercontent.com/EgumaYuto/wsterm/main/install.sh | sh
+open -a wsterm</pre><button type="button" aria-live="polite">Copy</button></div>
+        <p class="note">The <a href="https://github.com/EgumaYuto/wsterm/blob/main/install.sh">script</a> checks the checksum and signature of the latest release before installing it.</p>
+      </div>
+    </div>
+    <p class="req">You can also download the zip from <a href="https://github.com/EgumaYuto/wsterm/releases">releases</a>. The app is not notarized, so macOS blocks a copy downloaded with a browser until you allow it in System Settings &gt; Privacy &amp; Security.</p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>wsterm, under the <a href="https://github.com/EgumaYuto/wsterm/blob/main/LICENSE">MIT license</a></span>
+    <a href="https://github.com/EgumaYuto/wsterm/blob/main/docs/usage.md">Guide</a>
+    <a href="https://github.com/EgumaYuto/wsterm/releases">Releases</a>
+    <a href="https://github.com/EgumaYuto/wsterm">Source</a>
+  </div>
+</footer>
+
+<script>
+{
+  // From src/themes.rs: name, foreground, background, sidebar, accent, muted, blue, green.
+  const themes = [
+    ['Catppuccin Mocha', '#cdd6f4', '#1e1e2e', '#181825', '#fab387', '#7f849c', '#89b4fa', '#a6e3a1'],
+    ['Tokyo Night', '#c0caf5', '#1a1b26', '#16161e', '#ff9e64', '#565f89', '#7aa2f7', '#9ece6a'],
+    ['Dracula', '#f8f8f2', '#282a36', '#21222c', '#ffb86c', '#6272a4', '#bd93f9', '#50fa7b'],
+    ['Nord', '#d8dee9', '#2e3440', '#292e39', '#d08770', '#7b88a1', '#81a1c1', '#a3be8c'],
+    ['Gruvbox Dark', '#ebdbb2', '#282828', '#1d2021', '#fe8019', '#928374', '#458588', '#98971a'],
+    ['One Dark', '#abb2bf', '#282c34', '#21252b', '#d19a66', '#7f848e', '#61afef', '#98c379'],
+    ['Solarized Dark', '#839496', '#002b36', '#00212b', '#cb4b16', '#586e75', '#268bd2', '#859900'],
+    ['Solarized Light', '#657b83', '#fdf6e3', '#eee8d5', '#cb4b16', '#93a1a1', '#268bd2', '#859900'],
+    ['Catppuccin Latte', '#4c4f69', '#eff1f5', '#e6e9ef', '#fe640b', '#8c8fa1', '#1e66f5', '#40a02b'],
+  ];
+  const vars = ['--fg', '--bg', '--side', '--accent', '--muted', '--blue', '--green'];
+  const spaces = [
+    ['shop-api (fix-login)', `<i>~/code/shop-api</i> <u>$</u> claude
+
+<i>&gt;</i> Fix the login redirect
+
+<s>●</s> The redirect drops the query string. I have a fix
+  in <s>src/login.ts</s> and a test for it.
+
+<b>Apply this change?</b>
+<b>❯ 1. Yes</b>
+  2. No, tell Claude what to do differently`],
+    ['shop-web', `<i>~/code/shop-web</i> <u>$</u> claude
+
+<i>&gt;</i> Update the tests for the new checkout page
+
+<u>●</u> Read 4 files
+<u>●</u> Updated <s>checkout.test.ts</s>
+<s>●</s> Running the tests…`],
+    ['notes', `<i>~/notes</i> <u>$</u> git status
+On branch main
+nothing to commit, working tree clean
+<i>~/notes</i> <u>$</u> ▋`],
+  ];
+  const $ = (id) => document.getElementById(id);
+  const tabs = document.querySelectorAll('[data-ws]');
+
+  const show = (i) => {
+    $('title').textContent = spaces[i][0];
+    $('term').innerHTML = spaces[i][1];
+    for (const b of tabs) b.setAttribute('aria-pressed', +b.dataset.ws === i);
+  };
+  for (const b of tabs) b.onclick = () => show(+b.dataset.ws);
+  show(0);
+
+  const paint = (i) => {
+    vars.forEach((v, n) => $('app').style.setProperty(v, themes[i][n + 1]));
+    [...$('themes').children].forEach((b, n) => b.setAttribute('aria-pressed', n === i));
+  };
+  themes.forEach(([name, , bg, , accent], i) => {
+    const b = document.createElement('button'), chip = document.createElement('span');
+    b.type = 'button';
+    chip.style.cssText = `background:${accent};border-color:${bg}`;
+    b.append(chip, name);
+    b.onclick = () => paint(i);
+    $('themes').append(b);
+  });
+  paint(0);
+
+  for (const b of document.querySelectorAll('.cmd button')) b.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(b.previousElementSibling.textContent);
+      b.textContent = 'Copied';
+    } catch {
+      getSelection().selectAllChildren(b.previousElementSibling);
+      b.textContent = 'Press ⌘C';
+    }
+    setTimeout(() => (b.textContent = 'Copy'), 2000);
+  };
+}
+</script>
+</body>
+</html>

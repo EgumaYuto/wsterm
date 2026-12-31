@@ -4,7 +4,7 @@
 
 A macOS terminal for working alongside Claude Code.
 
-For a full guide, see [docs/usage.md](docs/usage.md) ([日本語](docs/usage.ja.md)).
+See the [website](https://wsterm.amplify.app) for an overview, and [docs/usage.md](docs/usage.md) ([日本語](docs/usage.ja.md)) for a full guide.
 
 ## Install
 

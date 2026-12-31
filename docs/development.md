@@ -58,13 +58,17 @@ To add a language, add a file in `locales/` and a variant to `Language` in `src/
 mise exec -- scripts/bundle.sh
 ```
 
-This writes `dist/wsterm.app` and a zip for the current architecture. CI does the same for every push to `main` that changes more than Markdown files and the cask, as a universal binary for Apple silicon and Intel; download it from the `wsterm-macos` artifact of the run.
+This writes `dist/wsterm.app` and a zip for the current architecture. CI does the same for every push to `main` that changes more than Markdown files, the cask and the website, as a universal binary for Apple silicon and Intel; download it from the `wsterm-macos` artifact of the run.
 
 To publish a release, set `version` in `Cargo.toml`, commit it together with the updated `Cargo.lock`, push it to `main`, and then push a matching tag such as `v0.1.0`. The tag does not build again: CI waits for the run on `main` for the same commit, attaches its zip to a GitHub release and points `Casks/wsterm.rb` at it. Without a successful run nothing is released. If that run got no macOS runner, rerun it, then rerun the release.
 
 Installed copies update themselves from the latest release. They expect a `vX.Y.Z` tag and a zip named `*-macos-universal.zip`, and check its SHA-256 digest from the GitHub API, its code signature, bundle ID and version. The signature is ad-hoc, so these checks catch corruption but trust whoever can publish releases. `cargo run` never updates.
 
 The app has an ad-hoc signature only. It is not notarized, which would need an Apple Developer account.
+
+## Website
+
+<https://wsterm.amplify.app> is in `website/`. Pushing does not deploy it; see [website/README.md](../website/README.md). If you change the themes in `src/themes.rs`, update the copy in `website/public/index.html`.
 
 ## Dependency updates
 
