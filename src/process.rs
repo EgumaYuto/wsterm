@@ -4,6 +4,8 @@ use std::ffi::{CStr, c_void};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::model::Status;
+
 /// Returns the executable path followed by argv.
 pub fn argv(pid: i32) -> Option<Vec<String>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
@@ -55,17 +57,23 @@ fn claude_dir() -> Option<PathBuf> {
     dir.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".claude")))
 }
 
-/// Session that the Claude Code process `pid` has open now.
-pub fn claude_session(pid: i32) -> Option<String> {
+/// Session that the Claude Code process `pid` has open now, and what it is doing.
+pub fn claude_session(pid: i32) -> Option<(String, Option<Status>)> {
     session_in(&claude_dir()?, pid)
 }
 
 /// Claude Code describes each running process in sessions/<pid>.json.
-fn session_in(claude_dir: &Path, pid: i32) -> Option<String> {
+fn session_in(claude_dir: &Path, pid: i32) -> Option<(String, Option<Status>)> {
     let text = fs::read(claude_dir.join(format!("sessions/{pid}.json"))).ok()?;
     let info: serde_json::Value = serde_json::from_slice(&text).ok()?;
     let id = info.get("sessionId")?.as_str()?;
-    is_session_id(id).then(|| id.to_owned())
+    let status = match info.get("status").and_then(|s| s.as_str()) {
+        Some("busy") => Some(Status::Working),
+        Some("waiting") => Some(Status::Waiting),
+        Some("idle") => Some(Status::Idle),
+        _ => None,
+    };
+    is_session_id(id).then(|| (id.to_owned(), status))
 }
 
 /// The ID goes into a shell command, so accept nothing but a UUID.
@@ -154,9 +162,9 @@ mod tests {
         fs::create_dir_all(dir.join("sessions")).unwrap();
         fs::create_dir_all(dir.join("projects/-tmp")).unwrap();
         let id = "ed5aef47-9f7a-41b7-b774-429fb6d361e3";
-        fs::write(dir.join("sessions/7.json"), format!(r#"{{"pid":7,"sessionId":"{id}"}}"#)).unwrap();
+        fs::write(dir.join("sessions/7.json"), format!(r#"{{"pid":7,"sessionId":"{id}","status":"busy"}}"#)).unwrap();
         fs::write(dir.join("sessions/8.json"), r#"{"sessionId":"x; rm -r important-directory-000000"}"#).unwrap();
-        assert_eq!(session_in(&dir, 7).as_deref(), Some(id));
+        assert_eq!(session_in(&dir, 7), Some((id.to_owned(), Some(Status::Working))));
         assert_eq!(session_in(&dir, 8), None);
         assert_eq!(session_in(&dir, 9), None);
 

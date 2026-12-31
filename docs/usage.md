@@ -18,7 +18,7 @@ The window has a sidebar on the left and a terminal on the right.
 
 - A **workspace** is a group of terminals, usually for one repository or task. The sidebar lists them under "Workspaces", and the title bar shows the name of the current one.
 - A **pane** is one shell. A workspace starts with one pane. When it has two or more, they are shown side by side, with a line above the active one.
-- An **agent** is a pane where Claude Code is running. It appears in the sidebar under its workspace as `● Claude`, with the terminal title below it. It disappears from the sidebar when Claude Code exits.
+- An **agent** is a pane where Claude Code is running. The sidebar shows it below its workspace, and lists all of them under "Agents", until Claude Code exits.
 
 ### First launch
 
@@ -38,11 +38,19 @@ With nothing to restore, wsterm opens one workspace in `~/.wsterm/ws`, creating 
 
 Run `claude` in any pane as usual. wsterm checks every terminal's foreground process about every 0.7 seconds:
 
-- If the pane is alone in its workspace, the workspace stays as it is and the agent appears under it.
+- If the pane is alone in its workspace, the workspace stays as it is.
 - If the workspace has other panes, the pane moves to a new workspace of its own, placed right after the old one. That way each agent gets its own entry in the sidebar.
 - An agent that starts in the background does not take the focus.
 
-Click an agent in the sidebar to jump to it. wsterm recognizes the native `claude` binary and the npm version run through `node` or `bun`. It reads only the process arguments: it adds no hooks and changes no Claude Code settings.
+The "Agents" list in the sidebar shows every running Claude Code by its workspace's name, or by the name you gave it. Below that are its status and the terminal title:
+
+- **Working** (blue): Claude Code is busy.
+- **Needs your answer** (accent color): it is waiting for you.
+- **Idle** (green): it is ready for the next prompt.
+
+The status comes from the files Claude Code keeps in `~/.claude/sessions`. It is left out if Claude Code does not record one.
+
+Click an agent to jump to it. wsterm recognizes the native `claude` binary and the npm version run through `node` or `bun`. It reads only the process arguments: it adds no hooks and changes no Claude Code settings.
 
 Some keys behave differently to suit Claude Code:
 
@@ -59,7 +67,7 @@ Workspaces are named automatically after the active pane's directory:
 
 The name follows you as you `cd`. To set your own name, press ⌘R or double-click the workspace in the sidebar, type it and press Enter. Esc cancels. A name you set stays until you clear it; renaming to an empty name brings the automatic name back.
 
-Agents are called `Claude` by default. To tell several apart, press ⇧⌘R while the agent's pane is active, or double-click the agent in the sidebar. The name is kept when Claude Code exits and starts again in the same pane.
+Agents are listed by their workspace's name. To give one its own name, press ⇧⌘R while the agent's pane is active, or double-click the agent in the sidebar. The name is kept when Claude Code exits and starts again in the same pane.
 
 ### Switching
 
@@ -75,9 +83,9 @@ Drag the line between two panes to change their widths. Double-click it to make 
 
 ### Closing
 
-⌘W closes the active pane. A pane also closes when its shell exits, for example with `exit`. A workspace disappears with its last pane, and wsterm quits when no workspace is left.
+⌘W closes the active pane. To close a workspace with all its panes, point at it in the sidebar and click ×. A pane also closes when its shell exits, for example with `exit`. A workspace disappears with its last pane, and wsterm quits when no workspace is left.
 
-If Claude Code is running in the pane, ⌘W shows a warning first. Press ⌘W again within 3 seconds to close it.
+If Claude Code is running there, wsterm shows a warning first. Press ⌘W or click × again within 3 seconds to close it.
 
 ## The terminal
 

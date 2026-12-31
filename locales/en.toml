@@ -20,6 +20,8 @@ open_file = "cannot open {path}"
 
 [sidebar]
 workspaces = "Workspaces"
+agents = "Agents"
+close_workspace = "Close the workspace"
 new_terminal = "New terminal (⌘T)"
 open_directory = "Open a directory (⌘O)"
 rename_workspace = "Double-click to rename (⌘R)"
@@ -28,6 +30,12 @@ choose_directory = "Open Directory"
 
 [notice]
 close_running = "Claude Code is running. Press ⌘W again to close it."
+close_workspace = "Claude Code is running in this workspace. Click × again to close it."
+
+[agent]
+working = "Working"
+waiting = "Needs your answer"
+idle = "Idle"
 
 [update]
 button = "Update"

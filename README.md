@@ -124,6 +124,7 @@ The default colors are [Catppuccin Mocha](https://catppuccin.com/). You can also
 | ⌘D | Split: open a terminal on the right |
 | ⌘[ / ⌘], ⌥⌘← / ⌥⌘→ | Move between panes |
 | ⌘W | Close (press twice while Claude Code is running) |
+| × on a workspace in the sidebar | Close the workspace with all its panes |
 | ⌘R / double-click | Rename the workspace |
 | ⇧⌘R / double-click | Rename the agent |
 | ⌘1–9, ⇧⌘[ / ⇧⌘] | Switch workspaces |
