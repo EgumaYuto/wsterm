@@ -1,14 +1,16 @@
 //! Makes the clips in `docs/media`: runs the real app without a window from a script, and draws its frames.
 //! See "Clips in the usage guides" in `docs/development.md`.
 
+use std::cell::RefCell;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, Color32, Event, FontId, Key, LayerId, Mesh, Modifiers, Order, Painter, PointerButton, Pos2, Rect,
-    Shape, Stroke, StrokeKind, pos2, vec2,
+    self, Align2, Color32, Event, FontId, Key, LayerId, Mesh, Modifiers, Order, OutputCommand, Painter, PointerButton,
+    Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, emath::TSTransform, epaint::ClippedShape, pos2, text::CCursor, vec2,
 };
 use egui_kittest::TestRenderer;
 use egui_kittest::wgpu::WgpuTestRenderer;
@@ -16,10 +18,12 @@ use egui_system_font_provider::SystemFontProvider;
 
 use super::tests::{CMD, Home, key_event, text_in};
 use super::{App, POLL, Paths};
-use crate::i18n::Language;
+use crate::i18n::{Language, t};
+use crate::ui::settings;
 
-/// Size of the window in points. Small, so that the text is readable at the width of a GitHub page.
-const SIZE: egui::Vec2 = vec2(760.0, 420.0);
+/// Width of the sidebar and height of the title bar in points.
+const SIDEBAR: f32 = 170.0;
+const TITLE_BAR: f32 = 28.0;
 /// Pixels per point.
 const SCALE: f32 = 2.0;
 /// Time between frames in milliseconds.
@@ -28,10 +32,24 @@ const FRAME: u32 = 40;
 const KEYS_SHOWN: f64 = 0.9;
 const PROMPT: &str = "❯";
 
+/// What a clip shows, and its size in points. Small, so that the text is readable at the width of a GitHub page.
+#[derive(Clone, Copy)]
+enum View {
+    Window(Vec2),
+    /// Without the sidebar and the title bar, so that changes to them do not date the clip.
+    Terminal(Vec2),
+}
+
 type Script = fn(&mut Clip, Language);
 
-/// Name and script of each clip.
-const CLIPS: [(&str, Script); 1] = [("panes", panes)];
+/// Name, view and script of each clip.
+const CLIPS: [(&str, View, Script); 5] = [
+    ("panes", View::Window(vec2(760.0, 420.0)), panes),
+    ("select", View::Terminal(vec2(560.0, 260.0)), select),
+    ("link", View::Terminal(vec2(560.0, 300.0)), link),
+    ("font-size", View::Terminal(vec2(560.0, 300.0)), font_size),
+    ("theme", View::Terminal(vec2(780.0, 600.0)), theme),
+];
 
 /// Generates all clips. Ignored, so that only the command in `docs/development.md` runs it.
 #[test]
@@ -41,8 +59,8 @@ fn generate() {
     std::fs::create_dir_all(&media).unwrap();
     // One after the other, because the language is global.
     for language in Language::ALL {
-        for (name, script) in CLIPS {
-            let mut clip = Clip::start(language);
+        for (name, view, script) in CLIPS {
+            let mut clip = Clip::start(language, view);
             script(&mut clip, language);
             let file = format!("{name}.{}.webp", language.code());
             let bytes = clip.film.encode();
@@ -81,8 +99,150 @@ fn panes(clip: &mut Clip, language: Language) {
     clip.pause(1.4);
 }
 
+/// Selects by dragging, with a double-click and with a triple-click, then copies the line and pastes it.
+fn select(clip: &mut Clip, language: Language) {
+    let (steps, dragged, [drag, double, triple]) = match language {
+        Language::En => (
+            "1. Update the version in package.json\n2. Check the files with this command:",
+            ("Update", 18),
+            ["Drag", "Double-click", "Triple-click"],
+        ),
+        Language::Ja => (
+            "1. package.json のバージョンを上げる\n2. 次のコマンドでファイルを確かめる",
+            ("package.json", 25),
+            ["ドラッグ", "ダブルクリック", "トリプルクリック"],
+        ),
+    };
+    clip.project(&[("release.txt", &format!("{steps}\n\nls src\n")), ("src/index.js", ""), ("src/style.css", "")]);
+    clip.prepare("cat release.txt", |app| active_text(app).contains("ls src"));
+
+    clip.pause(0.4);
+    let (text, columns) = dragged;
+    let start = clip.find(text);
+    let cell = start.width() / text.len() as f32;
+    clip.glide(start.left_center() + vec2(1.0, 0.0));
+    clip.show_keys(drag, 1.2);
+    clip.press(true);
+    clip.glide(start.left_center() + vec2(cell * columns as f32 - 1.0, 0.0));
+    clip.press(false);
+    clip.pause(0.7);
+    for (text, label, clicks) in [("package.json", double, 2), ("src", triple, 3)] {
+        let at = clip.find(text).center();
+        clip.glide(at);
+        clip.show_keys(label, KEYS_SHOWN);
+        for _ in 0..clicks {
+            clip.press(true);
+            clip.press(false);
+        }
+        clip.pause(0.8);
+    }
+    clip.show_keys("⌘C", KEYS_SHOWN);
+    clip.run(vec![Event::Copy]);
+    let copied = clip.copied.take().expect("⌘C copies");
+    assert_eq!(copied.trim_end(), "ls src");
+    clip.pause(1.0);
+    clip.show_keys("⌘V", KEYS_SHOWN);
+    clip.run(vec![Event::Paste(copied)]);
+    clip.settle("the text is pasted", |app| active_text(app).matches("ls src").count() == 2);
+    clip.pause(1.0);
+    clip.run(vec![key_event(Modifiers::NONE, Key::Enter)]);
+    clip.settle("the pasted command runs", |app| active_text(app).contains("index.js"));
+    clip.pause(1.3);
+}
+
+/// Opens a link with ⌘click.
+fn link(clip: &mut Clip, language: Language) {
+    const URL: &str = "https://example.com/my-app";
+    let (readme, click) = match language {
+        Language::En => ("A small web app.\nThe guide is at", "⌘click"),
+        Language::Ja => ("小さな Web アプリです。\n使い方:", "⌘クリック"),
+    };
+    clip.project(&[("README.md", &format!("{readme} {URL}\n"))]);
+    clip.prepare("cat README.md", |app| active_text(app).contains(URL));
+
+    clip.pause(0.7);
+    let at = clip.find(URL).center();
+    clip.glide(at);
+    clip.pause(0.6);
+    clip.show_keys("⌘", 1.0);
+    clip.modifiers = CMD;
+    clip.frame(vec![Event::ModifiersChanged(CMD)]);
+    clip.pause(1.0);
+    clip.show_keys(click, KEYS_SHOWN);
+    clip.press(true);
+    clip.pause(0.1);
+    clip.press(false);
+    clip.pause(0.6);
+    let opened = clip.opened.take();
+    assert_eq!(opened.as_deref(), Some(URL));
+    clip.browser = opened;
+    clip.modifiers = Modifiers::NONE;
+    clip.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+    clip.pause(2.2);
+}
+
+/// Makes the text larger and smaller, and goes back to the size in the settings.
+fn font_size(clip: &mut Clip, language: Language) {
+    let readme = match language {
+        Language::En => "A small web app.",
+        Language::Ja => "小さな Web アプリです。",
+    };
+    clip.project(&[("README.md", &format!("{readme}\n")), ("package.json", ""), ("src/index.js", "")]);
+    clip.prepare("ls", |app| active_text(app).contains("package.json"));
+    clip.prepare("cat README.md", |app| active_text(app).contains(&readme[..3]));
+
+    clip.pause(0.8);
+    for (keys, key, times) in [("⌘+", Key::Plus, 6), ("⌘-", Key::Minus, 9), ("⌘0", Key::Num0, 1)] {
+        for _ in 0..times {
+            clip.shortcut(keys, CMD, key);
+            clip.pause(0.24);
+        }
+        clip.pause(0.9);
+    }
+    assert_eq!(clip.app.zoom, 0.0);
+}
+
+/// Opens the settings and switches between themes.
+fn theme(clip: &mut Clip, _: Language) {
+    let log = "\x1b[1mapi\x1b[0m\n  \x1b[32mpass\x1b[0m lists all items\n  \x1b[32mpass\x1b[0m adds an item\n\
+               \x1b[1mpages\x1b[0m\n  \x1b[32mpass\x1b[0m shows the start page\n  \x1b[31mfail\x1b[0m shows an error\n\
+               \x20   \x1b[36msrc/pages.js\x1b[0m:\x1b[33m42\x1b[0m\n\
+               \x20   \x1b[31m- expected 404\x1b[0m\n    \x1b[32m+ received 200\x1b[0m\n\n\
+               \x1b[35m4 tests\x1b[0m, \x1b[32m3 passed\x1b[0m, \x1b[31m1 failed\x1b[0m\n";
+    clip.project(&[("test.log", log), ("src/pages.js", "")]);
+    clip.prepare("cat test.log", |app| active_text(app).contains("1 failed"));
+    clip.prepare("ls", |app| active_text(app).matches("test.log").count() == 2);
+
+    clip.pause(0.6);
+    clip.shortcut("⌘,", CMD, Key::Comma);
+    clip.pause(0.8);
+    let tab = clip.find(t!("settings.colors")).center();
+    clip.click(tab);
+    clip.pause(0.4);
+    for name in ["Dracula", "Gruvbox Dark", "Catppuccin Latte"] {
+        let card = clip.find(name).center();
+        clip.click(card);
+        clip.pause(0.9);
+        let theme = crate::themes::THEMES.iter().find(|theme| theme.name == name).unwrap();
+        assert!(theme.matches(&clip.app.config.style.colors), "{name}");
+    }
+    clip.pause(0.4);
+}
+
 fn active_text(app: &App) -> String {
     text_in(&app.sessions[&app.model.active_term().unwrap()])
+}
+
+/// The settings, which are a window of their own. The clip shows them over the terminal.
+#[derive(Default)]
+struct SettingsWindow {
+    /// Where it is in the main window. None while it is closed.
+    rect: Option<Rect>,
+    /// Input for the next frame.
+    input: egui::RawInput,
+    /// What the last frame drew, in the coordinates of the main window.
+    shapes: Vec<ClippedShape>,
+    textures: egui::TexturesDelta,
 }
 
 /// The app being recorded.
@@ -90,12 +250,26 @@ struct Clip {
     app: App,
     ctx: egui::Context,
     renderer: WgpuTestRenderer,
+    /// Size of the main window.
+    size: Vec2,
+    /// The part of the main window that the clip shows.
+    crop: Rect,
+    settings: Rc<RefCell<SettingsWindow>>,
     /// Time in the clip in seconds. It stands still while waiting for the shells, so that their speed does not show.
     time: f64,
     pointer: Pos2,
     pressed: bool,
-    /// Keys pressed last, and when.
+    modifiers: Modifiers,
+    /// Keys to show, and until when.
     keys: Option<(&'static str, f64)>,
+    /// What the app drew last.
+    shapes: Vec<ClippedShape>,
+    /// Text the app copied.
+    copied: Option<String>,
+    /// Link the app opened.
+    opened: Option<String>,
+    /// Address in the browser over the terminal, if it is open.
+    browser: Option<String>,
     film: Film,
     // Dropped last, after the shells.
     home: Home,
@@ -103,10 +277,18 @@ struct Clip {
 
 impl Clip {
     /// Starts the app with a temporary home and a shell that ignores the configuration of the user.
-    fn start(language: Language) -> Self {
+    fn start(language: Language, view: View) -> Self {
+        let (size, crop) = match view {
+            View::Window(size) => (size, Rect::from_min_size(Pos2::ZERO, size)),
+            View::Terminal(size) => {
+                // One more for the line beside the sidebar.
+                let corner = vec2(SIDEBAR + 1.0, TITLE_BAR);
+                (corner + size, Rect::from_min_size(corner.to_pos2(), size))
+            }
+        };
         let home = Home::new("clips");
         home.configure(&format!(
-            "[general]\nlanguage = \"{}\"\n[layout]\nsidebar_width = 170\n[colors]\nbackground_opacity = 1.0",
+            "[general]\nlanguage = \"{}\"\n[layout]\nsidebar_width = {SIDEBAR}\n[colors]\nbackground_opacity = 1.0",
             language.code()
         ));
         let shell = home.0.join("shell");
@@ -122,16 +304,26 @@ impl Clip {
         // eframe adds this in the real app. Without it, 📂 is missing.
         let fonts = SystemFontProvider::new().with_locale(Some(language.code()));
         ctx.add_font_provider(Arc::new(fonts));
+        let settings = Rc::default();
+        show_settings_in(&ctx, &settings, crop);
         let paths = Paths { home: Some(home.0.clone()), claude: None, shell: Some(shell) };
         let app = App::start(&ctx, paths);
         let mut clip = Self {
             app,
             ctx,
             renderer: WgpuTestRenderer::new(),
+            size,
+            crop,
+            settings,
             time: 0.0,
-            pointer: pos2(420.0, 260.0),
+            pointer: crop.min + crop.size() * vec2(0.55, 0.62),
             pressed: false,
+            modifiers: Modifiers::NONE,
             keys: None,
+            shapes: vec![],
+            copied: None,
+            opened: None,
+            browser: None,
             film: Film::default(),
             home,
         };
@@ -142,26 +334,68 @@ impl Clip {
 
     /// Runs one frame of the app and draws the pointer and the keys over it.
     fn run(&mut self, events: Vec<Event>) -> egui::FullOutput {
-        let mut raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
-            time: Some(self.time),
-            events,
-            ..Default::default()
-        };
+        let (mut main, mut over) = (events, vec![]);
+        if let Some(rect) = self.settings.borrow().rect.filter(|rect| rect.contains(self.pointer)) {
+            for event in std::mem::take(&mut main) {
+                match event {
+                    Event::PointerMoved(pos) => {
+                        main.push(Event::PointerGone);
+                        over.push(Event::PointerMoved(pos - rect.min.to_vec2()));
+                    }
+                    Event::PointerButton { pos, button, pressed, modifiers } => {
+                        let pos = pos - rect.min.to_vec2();
+                        over.push(Event::PointerButton { pos, button, pressed, modifiers });
+                    }
+                    event => main.push(event),
+                }
+            }
+        }
+        let input = |events| egui::RawInput { time: Some(self.time), events, ..Default::default() };
+        self.settings.borrow_mut().input = input(over);
+        let mut raw = input(main);
+        raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, self.size));
         raw.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(SCALE);
-        let keys = self.keys.filter(|(_, at)| self.time - at < KEYS_SHOWN).map(|(keys, _)| keys);
-        let (app, pointer, pressed) = (&mut self.app, self.pointer, self.pressed);
+
+        let keys = self.keys.filter(|(_, until)| self.time < *until).map(|(keys, _)| keys);
+        let (app, pointer, pressed, crop) = (&mut self.app, self.pointer, self.pressed, self.crop);
+        let (settings, browser) = (&self.settings, self.browser.as_deref());
         let mut output = self.ctx.run_ui(raw, |ui| {
+            // Drawn again below if they are still open.
+            settings.borrow_mut().rect = None;
             app.step(ui.ctx());
             app.show(ui);
             let painter = ui.ctx().layer_painter(LayerId::new(Order::Debug, egui::Id::unique("clip")));
-            draw_window_buttons(&painter);
+            draw_window_buttons(&painter, Pos2::ZERO, [0xff5f57, 0xfebc2e, 0x28c840]);
+            let settings = settings.borrow();
+            if let Some(rect) = settings.rect {
+                draw_shadow(&painter, rect);
+                for ClippedShape { clip_rect, shape, .. } in &settings.shapes {
+                    painter.with_clip_rect(*clip_rect).add(shape.clone());
+                }
+                // It cannot be minimized or maximized.
+                draw_window_buttons(&painter, rect.min, [0xff5f57, 0x808080, 0x808080]);
+                let border = Stroke::new(1.0, Color32::from_gray(110));
+                painter.rect_stroke(rect, 0.0, border, StrokeKind::Outside);
+            }
+            if let Some(url) = browser {
+                draw_browser(&painter, crop, url);
+            }
             if let Some(keys) = keys {
-                draw_keys(&painter, keys);
+                draw_keys(&painter, crop, keys);
             }
             draw_pointer(&painter, pointer, pressed);
         });
+        // The settings were drawn first.
+        self.renderer.handle_delta(&mut self.settings.borrow_mut().textures);
         self.renderer.handle_delta(&mut output.textures_delta);
+        self.shapes.clone_from(&output.shapes);
+        for command in &output.platform_output.commands {
+            match command {
+                OutputCommand::CopyText(text) => self.copied = Some(text.clone()),
+                OutputCommand::OpenUrl(open) => self.opened = Some(open.url.clone()),
+                _ => {}
+            }
+        }
         output
     }
 
@@ -169,7 +403,12 @@ impl Clip {
     fn frame(&mut self, events: Vec<Event>) {
         let output = self.run(events);
         let image = self.renderer.render(&self.ctx, &output).unwrap();
-        self.film.add(image.width(), image.height(), image.into_raw());
+        let [left, top, width, height] =
+            [self.crop.left(), self.crop.top(), self.crop.width(), self.crop.height()].map(|n| (n * SCALE) as usize);
+        let rows = image.as_raw().chunks(image.width() as usize * 4).skip(top).take(height);
+        // Row by row, which is much faster than byte by byte in a debug build.
+        let rgba = rows.map(|row| &row[left * 4..(left + width) * 4]).collect::<Vec<_>>().concat();
+        self.film.add(width as u32, height as u32, rgba);
         self.time += f64::from(FRAME) / 1000.0;
     }
 
@@ -212,9 +451,47 @@ impl Clip {
         }
     }
 
+    /// Creates files in `~/my-app` and goes there, without recording.
+    fn project(&mut self, files: &[(&str, &str)]) {
+        let project = self.home.0.join("my-app");
+        for (name, text) in files {
+            let file = project.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        // Also clears the scrollback, because a smaller font would show it.
+        self.prepare(r"cd ~/my-app && printf '\033[H\033[2J\033[3J'", |app| {
+            active_text(app).trim_start().starts_with("my-app")
+        });
+    }
+
+    /// Runs a command without recording.
+    fn prepare(&mut self, command: &str, done: impl Fn(&App) -> bool) {
+        self.run(vec![Event::Text(command.into()), key_event(Modifiers::NONE, Key::Enter)]);
+        self.settle(command, done);
+    }
+
+    /// Where the app last drew this text. The terminal draws each word on its own.
+    fn find(&self, text: &str) -> Rect {
+        let find = |clipped: &ClippedShape| {
+            let Shape::Text(shape) = &clipped.shape else { return None };
+            let before = &shape.galley.text()[..shape.galley.text().find(text)?];
+            let start = before.chars().count();
+            let at = |index| shape.galley.pos_from_cursor(CCursor::new(index)).translate(shape.pos.to_vec2());
+            Some(at(start).union(at(start + text.chars().count())))
+                .filter(|rect| clipped.clip_rect.contains_rect(*rect))
+        };
+        // The top one is last.
+        self.shapes.iter().rev().find_map(find).unwrap_or_else(|| panic!("{text} is not visible"))
+    }
+
+    fn show_keys(&mut self, keys: &'static str, seconds: f64) {
+        self.keys = Some((keys, self.time + seconds));
+    }
+
     /// Presses a shortcut and shows it as `keys`.
     fn shortcut(&mut self, keys: &'static str, modifiers: Modifiers, key: Key) {
-        self.keys = Some((keys, self.time));
+        self.show_keys(keys, KEYS_SHOWN);
         self.run(vec![key_event(modifiers, key)]);
         self.settle(keys, |app| active_text(app).contains(PROMPT));
     }
@@ -232,8 +509,8 @@ impl Clip {
         self.settle(command, done);
     }
 
-    /// Moves the pointer to `to` and clicks.
-    fn click(&mut self, to: Pos2) {
+    /// Moves the pointer to `to`.
+    fn glide(&mut self, to: Pos2) {
         const STEPS: u8 = 14;
         let from = self.pointer;
         for step in 1..=STEPS {
@@ -242,26 +519,87 @@ impl Clip {
             self.frame(vec![Event::PointerMoved(self.pointer)]);
         }
         self.pause(0.15);
+    }
+
+    /// Presses or releases the mouse button, for long enough to see it and short enough for a double-click.
+    fn press(&mut self, pressed: bool) {
+        self.pressed = pressed;
+        let (pos, button, modifiers) = (self.pointer, PointerButton::Primary, self.modifiers);
+        self.frame(vec![Event::PointerButton { pos, button, pressed, modifiers }]);
+        self.frame(vec![]);
+    }
+
+    /// Moves the pointer to `to` and clicks.
+    fn click(&mut self, to: Pos2) {
+        self.glide(to);
         for pressed in [true, false] {
-            self.pressed = pressed;
-            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
-            self.frame(vec![Event::PointerButton { pos: to, button, pressed, modifiers }]);
-            self.pause(0.15);
+            self.press(pressed);
+            self.pause(0.11);
         }
     }
 }
 
+/// Runs the settings as a window at the right of `crop`, like eframe does with a real one.
+fn show_settings_in(ctx: &egui::Context, window: &Rc<RefCell<SettingsWindow>>, crop: Rect) {
+    let window = window.clone();
+    let rect = Align2::RIGHT_CENTER.align_size_within_rect(settings::SIZE.into(), crop.shrink(20.0));
+    ctx.set_embed_viewports(false);
+    egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+        // Not borrowed while the window runs.
+        let mut input = std::mem::take(&mut window.borrow_mut().input);
+        input.viewport_id = viewport.ids.this;
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, rect.size()));
+        let info = egui::ViewportInfo {
+            parent: Some(viewport.ids.parent),
+            native_pixels_per_point: Some(SCALE),
+            ..Default::default()
+        };
+        input.viewports = std::iter::once((viewport.ids.this, info)).collect();
+        let mut output = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
+        let move_there = TSTransform::from_translation(rect.min.to_vec2());
+        output.shapes.iter_mut().for_each(|shape| shape.transform(move_there));
+        let mut window = window.borrow_mut();
+        window.rect = Some(rect);
+        window.shapes = output.shapes;
+        window.textures.append(output.textures_delta);
+    });
+}
+
 /// macOS draws these in the real window.
-fn draw_window_buttons(painter: &Painter) {
-    for (x, color) in [(14.0, 0xff5f57), (34.0, 0xfebc2e), (54.0, 0x28c840)] {
+fn draw_window_buttons(painter: &Painter, corner: Pos2, colors: [u32; 3]) {
+    for (x, color) in [14.0, 34.0, 54.0].into_iter().zip(colors) {
         let [_, r, g, b] = u32::to_be_bytes(color);
-        painter.circle_filled(pos2(x, 14.0), 6.0, Color32::from_rgb(r, g, b));
+        painter.circle_filled(corner + vec2(x, 14.0), 6.0, Color32::from_rgb(r, g, b));
     }
 }
 
-fn draw_keys(painter: &Painter, keys: &str) {
+fn draw_shadow(painter: &Painter, rect: Rect) {
+    let shadow = egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(110) };
+    painter.add(shadow.as_shape(rect, 0.0));
+}
+
+/// Draws a simple browser, because the link opens outside the app.
+fn draw_browser(painter: &Painter, crop: Rect, url: &str) {
+    let rect = Align2::RIGHT_BOTTOM.align_size_within_rect(vec2(400.0, 200.0), crop.shrink(20.0));
+    draw_shadow(painter, rect);
+    painter.rect_filled(rect, 0.0, Color32::WHITE);
+    painter.rect_filled(rect.with_max_y(rect.top() + 32.0), 0.0, Color32::from_gray(222));
+    draw_window_buttons(painter, rect.min + vec2(0.0, 2.0), [0xff5f57, 0xfebc2e, 0x28c840]);
+    let address = Rect::from_min_max(rect.min + vec2(76.0, 5.0), pos2(rect.right() - 12.0, rect.top() + 27.0));
+    painter.rect_filled(address, 6.0, Color32::WHITE);
+    let (at, font) = (address.left_center() + vec2(10.0, 0.0), FontId::proportional(14.0));
+    painter.text(at, Align2::LEFT_CENTER, url, font, Color32::from_gray(40));
+    // A page without words.
+    for (y, width, height, gray) in [(54.0, 150.0, 16.0, 120), (88.0, 340.0, 8.0, 205), (106.0, 310.0, 8.0, 205)] {
+        let line = Rect::from_min_size(rect.min + vec2(24.0, y), vec2(width, height));
+        painter.rect_filled(line, 3.0, Color32::from_gray(gray));
+    }
+}
+
+fn draw_keys(painter: &Painter, crop: Rect, keys: &str) {
     let text = painter.layout_no_wrap(keys.into(), FontId::proportional(30.0), Color32::WHITE);
-    let rect = Align2::CENTER_BOTTOM.anchor_size(pos2(SIZE.x / 2.0, SIZE.y - 24.0), text.size() + vec2(32.0, 16.0));
+    let rect =
+        Align2::CENTER_BOTTOM.anchor_size(crop.center_bottom() - vec2(0.0, 24.0), text.size() + vec2(32.0, 16.0));
     painter.rect(
         rect,
         12.0,
@@ -339,7 +677,7 @@ impl Film {
             y: top,
             width: right - left,
             height: bottom - top,
-            rgba: (top..bottom).flat_map(row).copied().collect(),
+            rgba: (top..bottom).map(row).collect::<Vec<_>>().concat(),
             duration: FRAME,
         });
         self.last = rgba;
