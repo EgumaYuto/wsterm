@@ -1,4 +1,4 @@
-//! The whole window: sidebar and panes. Runs the commands.
+//! The whole window: puts its parts together, and runs the commands.
 
 pub mod command;
 mod config;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::Event as TermEvent;
 use alacritty_terminal::vte::ansi::Rgb;
-use eframe::egui::{self, Sense, Ui, vec2};
+use eframe::egui::{self, Ui};
 
 use self::command::{Command, Target};
 use self::config::Config;
@@ -25,6 +25,8 @@ use crate::style;
 use crate::terminal::colors;
 use crate::terminal::session::{Session, Size};
 use crate::terminal::view::TermView;
+use crate::ui::notices::Notices;
+use crate::ui::panes::Panes;
 use crate::ui::sidebar::{Rename, Sidebar};
 use crate::ui::title_bar::{title_bar, update_button};
 use crate::update::Updater;
@@ -187,6 +189,13 @@ impl App {
         self.close_armed.filter(|(_, at)| at.elapsed() < Duration::from_secs(3)).map(|(target, _)| target)
     }
 
+    fn exists(&self, target: Target) -> bool {
+        self.model.workspaces.iter().any(|ws| match target {
+            Target::Workspace(id) => ws.id == id,
+            Target::Pane(id) => ws.panes.iter().any(|pane| pane.id == id),
+        })
+    }
+
     fn start_rename(&mut self, target: Target) {
         let text = match target {
             Target::Workspace(id) => self.model.workspaces.iter().find(|w| w.id == id).map(|w| w.label().to_owned()),
@@ -298,109 +307,29 @@ impl App {
             Command::Focus(id) => self.model.focus(id),
             Command::CycleWorkspace(step) => self.model.cycle(step),
             Command::CyclePane(step) => self.model.cycle_pane(step),
+            Command::SetWidths(widths) => {
+                for (id, width) in widths {
+                    if let Some(pane) = self.model.pane_mut(id) {
+                        pane.width = width;
+                    }
+                }
+            }
             Command::Zoom(step) => self.zoom_by(step),
             Command::ResetZoom => self.zoom = 0.0,
             Command::OpenSettings => self.config.open_settings(ctx),
+            Command::Update => {
+                if self.updates.click(self.model.agents().next().is_some()) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            Command::DismissError => self.error = None,
         }
     }
 
     fn update_button(&mut self, ui: &mut Ui) {
         let Some(button) = self.updates.button() else { return };
-        if !update_button(ui, button, &self.config.style.colors) {
-            return;
-        }
-        let running = self.model.workspaces.iter().flat_map(|w| &w.panes).any(|t| t.agent);
-        if self.updates.click(running) {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-    }
-
-    fn notices(&mut self, ui: &mut Ui) {
-        if let Some((target, _)) = self.close_armed {
-            let exists = match target {
-                Target::Pane(id) => self.sessions.contains_key(&id),
-                Target::Workspace(id) => self.model.workspaces.iter().any(|w| w.id == id),
-            };
-            if exists && self.close_armed() == Some(target) {
-                let text = match target {
-                    Target::Pane(_) => t!("notice.close_running"),
-                    Target::Workspace(_) => t!("notice.close_workspace"),
-                };
-                ui.colored_label(self.config.style.colors.accent, text);
-            } else {
-                self.close_armed = None;
-            }
-        }
-        // The button is in the title bar, which full screen hides.
-        if self.updates.ready() && ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
-            self.update_button(ui);
-        }
-        if let Some(error) = &self.config.error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
-        }
-        if let Some(error) = &self.error {
-            let dismissed = ui.colored_label(ui.visuals().error_fg_color, error).interact(Sense::click()).clicked();
-            if dismissed {
-                self.error = None;
-            }
-        }
-    }
-
-    /// Draws the panes of the current workspace side by side.
-    fn panes(&mut self, ui: &mut Ui, focused: bool) {
-        const DIVIDER: f32 = 5.0;
-        const MIN_WIDTH: f32 = 60.0;
-        let font_size = self.font_size();
-        let Some(ws) = self.model.workspaces.get_mut(self.model.active) else { return };
-        let area = ui.available_rect_before_wrap();
-        let count = ws.panes.len();
-        let total: f32 = ws.panes.iter().map(|p| p.width).sum();
-        let scale = (area.width() - DIVIDER * (count - 1) as f32).max(1.0) / total;
-
-        let mut left = area.left();
-        let mut rects = Vec::new();
-        for pane in &ws.panes {
-            let size = vec2(pane.width * scale, area.height());
-            rects.push(egui::Rect::from_min_size(egui::pos2(left, area.top()), size));
-            left += size.x + DIVIDER;
-        }
-        if ui.input(|i| i.pointer.primary_pressed())
-            && let Some(clicked) = rects.iter().position(|&r| ui.rect_contains_pointer(r))
-        {
-            ws.active = clicked;
-        }
-        for (i, (pane, &rect)) in ws.panes.iter().zip(&rects).enumerate() {
-            let active = i == ws.active;
-            if let (Some(session), Some(view)) = (self.sessions.get_mut(&pane.id), self.views.get_mut(&pane.id)) {
-                ui.scope_builder(egui::UiBuilder::new().id_salt(pane.id).max_rect(rect), |ui| {
-                    view.show(ui, session, &self.config.style, font_size, focused && active);
-                });
-            }
-            if active && count > 1 {
-                let stroke = egui::Stroke::new(1.0, self.config.style.colors.accent);
-                ui.painter().hline(rect.x_range(), rect.top() + 0.5, stroke);
-            }
-        }
-
-        for i in 1..count {
-            let gap = egui::Rect::from_x_y_ranges(rects[i - 1].right()..=rects[i].left(), area.y_range());
-            let response = ui.interact(gap, ui.scope_id().with(("divider", ws.panes[i].id)), Sense::click_and_drag());
-            let response = response.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
-            let colors = &self.config.style.colors;
-            let strength = if response.hovered() || response.dragged() { 0.4 } else { 0.15 };
-            let color = colors.background.lerp_to_gamma(colors.foreground, strength);
-            ui.painter().vline(gap.center().x, gap.y_range(), egui::Stroke::new(1.0, color));
-            if response.double_clicked() {
-                ws.panes.iter_mut().for_each(|p| p.width = 1.0);
-                break;
-            }
-            let both = ws.panes[i - 1].width + ws.panes[i].width;
-            let min = (MIN_WIDTH / scale).min(both / 2.0);
-            if response.dragged() {
-                let width = ws.panes[i - 1].width + response.drag_delta().x / scale;
-                ws.panes[i - 1].width = width.clamp(min, both - min);
-                ws.panes[i].width = both - ws.panes[i - 1].width;
-            }
+        if update_button(ui, button, &self.config.style.colors) {
+            self.run(&ui.ctx().clone(), Command::Update);
         }
     }
 }
@@ -458,12 +387,35 @@ impl App {
         for command in commands {
             self.run(&ui.ctx().clone(), command);
         }
+        let font_size = self.font_size();
         let colors = &self.config.style.colors;
+        let notices = Notices {
+            colors,
+            close_armed: self.close_armed().filter(|&target| self.exists(target)),
+            update: self.updates.button().filter(|_| self.updates.ready()),
+            config_error: self.config.error.as_deref(),
+            error: self.error.as_deref(),
+        };
+        let panes = self.model.workspaces.get(self.model.active).map(|workspace| Panes {
+            workspace,
+            sessions: &mut self.sessions,
+            views: &mut self.views,
+            style: &self.config.style,
+            font_size,
+            focused,
+        });
+        let mut commands = Vec::new();
         let fill = colors.background.gamma_multiply(colors.background_opacity);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(fill)).show(ui, |ui| {
-            self.notices(ui);
-            self.panes(ui, focused);
+            commands.extend(notices.show(ui));
+            if let Some(panes) = panes {
+                commands.extend(panes.show(ui));
+            }
         });
+        // After drawing, so the next frame shows the result.
+        for command in commands {
+            self.run(&ui.ctx().clone(), command);
+        }
     }
 }
 
@@ -496,7 +448,7 @@ mod tests {
     use super::*;
     use crate::state::{State, Store};
     use crate::update::{self, Update};
-    use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, pos2};
+    use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, pos2, vec2};
     use std::path::Path;
 
     const CMD: Modifiers = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
@@ -1024,6 +976,125 @@ mod tests {
         assert_eq!(h.ids(), [[1], [2]], "the first try only asks");
         h.click_close("busy");
         assert_eq!(h.ids(), [[1]]);
+    }
+
+    impl Harness {
+        fn widths(&self) -> Vec<f32> {
+            self.app.model.workspaces[self.app.model.active].panes.iter().map(|p| p.width).collect()
+        }
+
+        /// A point on the divider of two panes. The panes start at the sidebar and end at the window.
+        fn divider(&self) -> Pos2 {
+            let left = self.ctx.content_rect().right() - self.panes_width();
+            let widths = self.widths();
+            pos2(left + (self.panes_width() - 5.0) * widths[0] / (widths[0] + widths[1]) + 2.5, 400.0)
+        }
+
+        /// Width of all panes together.
+        fn panes_width(&self) -> f32 {
+            self.ctx.content_rect().right() - self.app.config.style.layout.sidebar_width
+        }
+
+        fn hold(&mut self, pos: Pos2) {
+            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+            self.frame(vec![Event::PointerButton { pos, button, pressed: true, modifiers }]);
+        }
+    }
+
+    #[test]
+    fn dragging_a_divider_changes_the_widths() {
+        let mut h = Harness::new("divider-drag");
+        h.press(CMD, Key::D);
+        h.frame(vec![]);
+        assert_eq!(h.widths(), [0.5, 0.5]);
+        let (cols, scale) = (h.size(1).cols, h.panes_width() - 5.0);
+        let start = h.divider();
+        h.frame(vec![Event::PointerMoved(start)]);
+        h.hold(start);
+        let drag = |h: &mut Harness, x: f32| {
+            h.frame(vec![Event::PointerMoved(start + vec2(x, 0.0))]);
+            let widths = h.widths();
+            assert!((widths[0] + widths[1] - 1.0).abs() < 1e-4, "{widths:?}");
+            widths[0] * scale
+        };
+        let half = scale / 2.0;
+        assert!((drag(&mut h, 100.0) - half - 100.0).abs() < 1.0);
+        h.frame(vec![]);
+        assert!(h.size(1).cols > cols, "the terminals follow");
+        // Neither pane gets narrower than the minimum.
+        assert!((drag(&mut h, 2000.0) - (scale - 60.0)).abs() < 0.1);
+        assert!((drag(&mut h, -2000.0) - 60.0).abs() < 0.1);
+        let widths = h.widths();
+        h.release(start);
+        h.frame(vec![Event::PointerMoved(start)]);
+        assert_eq!(h.widths(), widths, "nothing moves after the release");
+        assert_eq!(h.active(), (0, 1), "the divider does not select a pane");
+    }
+
+    #[test]
+    fn a_double_click_on_a_divider_makes_the_widths_equal() {
+        let mut h = Harness::new("divider-double-click");
+        h.press(CMD, Key::D);
+        h.app.model.pane_mut(1).unwrap().width = 0.2;
+        h.frame(vec![]);
+        let divider = h.divider();
+        h.click(divider);
+        assert_eq!(h.widths(), [0.2, 0.5], "a single click changes nothing");
+        h.click_again(divider);
+        assert_eq!(h.widths(), [1.0, 1.0]);
+        h.frame(vec![]);
+        assert!(h.size(1).cols.abs_diff(h.size(2).cols) <= 1);
+    }
+
+    #[test]
+    fn a_clicked_pane_gets_the_input_of_the_same_frame() {
+        let mut h = Harness::new("pane-click");
+        h.wait_for_shell();
+        h.press(CMD, Key::D);
+        h.frame(vec![]);
+        assert_eq!(h.active(), (0, 1));
+        let pos = h.divider() - vec2(100.0, 0.0);
+        h.frame(vec![Event::PointerMoved(pos)]);
+        let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+        h.frame(vec![
+            Event::PointerButton { pos, button, pressed: true, modifiers },
+            Event::Text("echo clicked-$((40+2))".into()),
+            key_event(Modifiers::NONE, Key::Enter),
+        ]);
+        assert_eq!(h.active(), (0, 0));
+        h.release(pos);
+        h.wait("the clicked pane ran the line", |app| screen(app).contains("clicked-42"));
+    }
+
+    #[test]
+    fn dragging_in_another_pane_selects_its_text() {
+        let mut h = Harness::new("pane-select");
+        h.wait_for_shell();
+        h.press(CMD, Key::D);
+        h.frame(vec![]);
+        // From the padding above the first line to the right end of the pane, near the bottom.
+        let end = h.divider() + vec2(-10.0, 250.0);
+        let start = pos2(h.app.config.style.layout.sidebar_width + 2.0, 32.0);
+        h.frame(vec![Event::PointerMoved(start)]);
+        h.hold(start);
+        assert_eq!(h.active(), (0, 0));
+        h.frame(vec![Event::PointerMoved(end)]);
+        h.release(end);
+        let selected = |id| h.app.sessions[&id].term.lock().selection_to_string().unwrap_or_default();
+        assert!(selected(1).contains("ready-42"), "{:?}", selected(1));
+        assert_eq!(selected(2), "");
+        assert_eq!(h.widths(), [0.5, 0.5]);
+    }
+
+    #[test]
+    fn a_click_dismisses_an_error() {
+        let mut h = Harness::new("dismiss");
+        h.app.error = Some("broken".into());
+        h.frame(vec![]);
+        h.click_text("broken");
+        assert_eq!(h.app.error, None);
+        h.frame(vec![]);
+        assert!(h.texts.iter().all(|(text, _)| text != "broken"));
     }
 
     #[test]

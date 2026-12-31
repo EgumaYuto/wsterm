@@ -26,6 +26,8 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/terminal/view.rs`: `TermView`; its `show` runs `keyboard.rs` (keys and IME), `mouse.rs` and `paint.rs` in order
 - `src/terminal/link.rs`: finds URLs and OSC 8 links in the terminal
 - `src/terminal/input.rs`: converts keys and pasted text to bytes
+- `src/ui/panes.rs`: panes side by side and their dividers; draws the terminals and returns commands
+- `src/ui/notices.rs`: messages above the panes; returns commands
 - `src/ui/settings.rs`: settings window
 - `src/ui/sidebar.rs`: sidebar and renaming; returns commands instead of changing the app
 - `src/ui/title_bar.rs`: title bar of the main and settings windows, and the update button
@@ -34,7 +36,7 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/app/restore.rs`: saves the workspaces, and reopens them and resumes Claude Code at the next start
 - `src/app/updates.rs`: follows the check and download of a new release, and installs it on exit
 - `src/ui/theme.rs`: colors of egui widgets from the configured ones
-- `src/app/mod.rs`: panes, running commands and process polling (every 700 ms)
+- `src/app/mod.rs`: order of a frame, running commands and process polling (every 700 ms)
 
 `scripts/licenses.py` collects the licenses of all libraries into the app. If it fails after a dependency
 change, see [licenses/README.md](../licenses/README.md).
