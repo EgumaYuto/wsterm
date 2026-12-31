@@ -62,12 +62,14 @@ jobs:
             2. Read development-main.md, the development guide on main, and the code around each change. Its Pitfalls must hold.
             3. Look for bugs, lost or changed behavior that the description does not mention, data loss, deadlocks, security problems, claims in the description that the code contradicts, and missing tests for risky changes.
 
+            4. Check the pull request title and the first line of each commit against "Names" in the development guide, with `gh pr view --json title,body,headRefName,commits`. Together, all wrong names count as one problem. Put it in the summary instead of an inline comment, with the correct names. A wrong branch name is not a problem, since it cannot be fixed in an open pull request: only mention it.
+
             Report two kinds of findings, and only what you confirmed in the code. CI already checks formatting, clippy and tests, so skip those, along with style preferences and praise.
 
             - Problems: must be fixed before merging.
             - Optional improvements: clearly make this change simpler, safer or easier to maintain, but can be left out. Report at most three, and none if an earlier review of this pull request exists, so that reviews come to an end.
 
-            Put each finding in an inline comment on the relevant line: what is wrong or could be better, when it matters, and a suggested fix. Start optional ones with "Optional: ". Do not post an earlier comment again. Count an earlier problem if it still stands, but not if a reply shows that it was wrong and the code agrees.
+            Put each finding about the code in an inline comment on the relevant line: what is wrong or could be better, when it matters, and a suggested fix. Start optional ones with "Optional: ". Do not post an earlier comment again. Count an earlier problem if it still stands, but not if a reply shows that it was wrong and the code agrees.
 
             Then return the result:
 
