@@ -1,6 +1,6 @@
 # Website
 
-The page at <https://wsterm.amplify.app>, hosted on AWS Amplify Gen 3 in the `WSTERM` account.
+The page at <https://wsterm-ubzewn.amplify.app>, hosted on AWS Amplify Gen 3 in the `WSTERM` account.
 
 - `public/`: the page. Plain HTML with no build and no dependencies, uploaded as it is. Its theme colors are copied from `src/themes.rs`.
 - `infra/`: Terraform for the Amplify app and its IAM roles

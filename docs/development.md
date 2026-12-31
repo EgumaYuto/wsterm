@@ -68,7 +68,7 @@ The app has an ad-hoc signature only. It is not notarized, which would need an A
 
 ## Website
 
-<https://wsterm.amplify.app> is in `website/`. Pushing does not deploy it; see [website/README.md](../website/README.md). If you change the themes in `src/themes.rs`, update the copy in `website/public/index.html`.
+<https://wsterm-ubzewn.amplify.app> is in `website/`. Pushing does not deploy it; see [website/README.md](../website/README.md). If you change the themes in `src/themes.rs`, update the copy in `website/public/index.html`.
 
 ## Dependency updates
 
