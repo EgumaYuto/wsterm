@@ -9,6 +9,15 @@ pub type WsId = u64;
 /// How long a restored pane waits for Claude Code to start.
 const RESUME_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// What Claude Code is doing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Status {
+    Working,
+    /// Needs an answer from the user, such as a permission.
+    Waiting,
+    Idle,
+}
+
 /// One terminal. The panes of a workspace are shown side by side.
 #[derive(Debug, Clone)]
 pub struct Pane {
@@ -23,6 +32,8 @@ pub struct Pane {
     pub cwd: Option<PathBuf>,
     /// Claude Code session running in this pane.
     pub session: Option<String>,
+    /// None if Claude Code is not running or does not tell.
+    pub status: Option<Status>,
     /// When wsterm started resuming `session`. None once it runs.
     pub resuming: Option<Instant>,
     /// Share of the width, relative to the other panes.
@@ -38,6 +49,7 @@ impl Pane {
             title: String::new(),
             cwd: None,
             session: None,
+            status: None,
             resuming: None,
             width: 1.0,
         }
@@ -118,6 +130,11 @@ impl Model {
         if let Some(ws) = self.workspaces.get_mut(self.active) {
             ws.active = (ws.active as isize + step).rem_euclid(ws.panes.len() as isize) as usize;
         }
+    }
+
+    /// Panes where Claude Code is running, with their workspaces.
+    pub fn agents(&self) -> impl Iterator<Item = (&Workspace, &Pane)> {
+        self.workspaces.iter().flat_map(|ws| ws.panes.iter().filter(|p| p.agent).map(move |p| (ws, p)))
     }
 
     fn find(&self, id: TermId) -> Option<(usize, usize)> {

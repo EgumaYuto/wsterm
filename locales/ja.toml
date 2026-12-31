@@ -20,6 +20,8 @@ open_file = "{path} を開けません"
 
 [sidebar]
 workspaces = "Workspaces"
+agents = "Agents"
+close_workspace = "Workspace を閉じる"
 new_terminal = "新規ターミナル (⌘T)"
 open_directory = "ディレクトリを選んで開く (⌘O)"
 rename_workspace = "ダブルクリックで名前を変更 (⌘R)"
@@ -28,6 +30,12 @@ choose_directory = "ディレクトリを開く"
 
 [notice]
 close_running = "Claude Code が実行中です。閉じるにはもう一度 ⌘W を押してください。"
+close_workspace = "この Workspace で Claude Code が実行中です。閉じるにはもう一度 × をクリックしてください。"
+
+[agent]
+working = "作業中"
+waiting = "確認待ち"
+idle = "待機中"
 
 [update]
 button = "Update"
