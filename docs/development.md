@@ -70,7 +70,7 @@ The app has an ad-hoc signature only. It is not notarized, which would need an A
 
 ## Reviews
 
-`.github/workflows/review.yml` lets Claude review pull requests from branches of this repository, except those from Renovate. It approves those without problems, but a person must approve releases and changes to `.github` or to instructions for Claude, such as `CLAUDE.md`. It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret, made with `claude setup-token`. It also needs **Allow GitHub Actions to create and approve pull requests** in the Actions settings of the organization and the repository.
+`.github/workflows/review.yml` lets Claude review pull requests from branches of this repository, except those from Renovate. It approves those without problems, but a person must approve releases and changes to `.github` or to instructions for Claude, such as `CLAUDE.md`. It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret, made with `claude setup-token`. It also needs **Allow GitHub Actions to create and approve pull requests** in the Actions settings of the organization and the repository. The ruleset for `main` must dismiss approvals on push, since an approval covers only the commit that was reviewed.
 
 ## Dependency updates
 
