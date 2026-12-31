@@ -508,6 +508,17 @@ mod tests {
         fn first_dir(&self) -> PathBuf {
             self.0.join(".cabostty/ws")
         }
+
+        /// A shell that ignores the configuration of the user, and finds programs in `bin` first.
+        /// With that configuration, the shells of all tests wait for each other to lock the history file.
+        fn shell(&self) -> PathBuf {
+            let shell = self.0.join("shell");
+            let home = self.0.display();
+            let script = format!("#!/bin/sh\nHOME='{home}' PATH='{home}/bin':/usr/bin:/bin exec /bin/zsh -f\n");
+            std::fs::write(&shell, script).unwrap();
+            std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+            shell
+        }
     }
 
     impl Drop for Home {
@@ -538,7 +549,8 @@ mod tests {
 
         fn start(home: Home) -> Self {
             let ctx = egui::Context::default();
-            let paths = Paths { home: Some(home.0.clone()), claude: Some(home.0.join(".claude")), shell: None };
+            let claude = Some(home.0.join(".claude"));
+            let paths = Paths { home: Some(home.0.clone()), claude, shell: Some(home.shell()) };
             let app = App::start(&ctx, paths);
             let mut h = Self { app, ctx, time: 0.0, texts: vec![], crosses: vec![], closing: false, home };
             h.frame(vec![]);
@@ -1054,8 +1066,8 @@ mod tests {
         assert_eq!(h.app.model.agents().count(), 2);
     }
 
-    /// Uses a shell that ignores the configuration of the user, and where `claude` runs `script`.
-    fn fake_claude(home: &Home, script: &str) -> PathBuf {
+    /// Makes `claude attach` run `script` in the shells.
+    fn fake_claude(home: &Home, script: &str) {
         let bin = home.0.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         // zsh runs the file named by its first argument, so `claude attach` runs the script `attach`
@@ -1063,17 +1075,12 @@ mod tests {
         std::os::unix::fs::symlink("/bin/zsh", bin.join("claude")).unwrap();
         std::fs::create_dir_all(home.0.join("project")).unwrap();
         std::fs::write(home.0.join("project/attach"), script).unwrap();
-        let shell = home.0.join("shell");
-        let path = format!("#!/bin/sh\nPATH='{}':/usr/bin:/bin exec /bin/zsh -f\n", bin.display());
-        std::fs::write(&shell, path).unwrap();
-        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
-        shell
     }
 
     #[test]
     fn a_click_opens_a_background_session_in_one_pane() {
         let mut h = Harness::new("attach");
-        h.app.paths.shell = Some(fake_claude(&h.home, "echo attached-$1-$((40+2))\nsleep 600\n:\n"));
+        fake_claude(&h.home, "echo attached-$1-$((40+2))\nsleep 600\n:\n");
         let cwd = h.home.0.join("project");
         let id = "ed5aef47-9f7a-41b7-b774-429fb6d361e3";
         let mut session = Outside::new(
@@ -1123,7 +1130,7 @@ mod tests {
     #[test]
     fn a_double_click_opens_only_one_session() {
         let mut h = Harness::new("attach-double");
-        h.app.paths.shell = Some(fake_claude(&h.home, "sleep 600\n:\n"));
+        fake_claude(&h.home, "sleep 600\n:\n");
         let session =
             |job: &str, at: u32| format!(r#""jobId":"{job}","name":"{job}","kind":"bg","startedAt":9999999999999{at}"#);
         let _sessions =
@@ -1336,7 +1343,10 @@ mod tests {
     #[test]
     fn dragging_in_another_pane_selects_its_text() {
         let mut h = Harness::new("pane-select");
-        h.wait_for_shell();
+        // The split resizes the pane. A shell that waits for input then draws its prompt again some time later,
+        // which clears a selection that includes the prompt. While a program runs, nothing is drawn.
+        h.enter("echo ready-$((40+2)); sleep 600");
+        h.wait("the program runs", |app| screen(app).contains("ready-42"));
         h.press(CMD, Key::D);
         h.frame(vec![]);
         // From the padding above the first line to the right end of the pane, near the bottom.
@@ -1413,7 +1423,7 @@ mod tests {
         assert!(saved.contains("first"));
 
         let ctx = egui::Context::default();
-        let paths = Paths { home: Some(first.home.0.clone()), claude: None, shell: None };
+        let paths = Paths { home: Some(first.home.0.clone()), claude: None, shell: Some(first.home.shell()) };
         let mut second = App::start(&ctx, paths);
         assert!(first.app.storage.owned() && !second.storage.owned());
         assert_eq!(second.model.workspaces.iter().map(|w| w.name.as_deref()).collect::<Vec<_>>(), [None]);
