@@ -241,8 +241,55 @@ impl Model {
         }
     }
 
+    /// Moves a tab into a section, or outside any, before the tab `before` there or else to the end.
+    /// The active tab stays active. Does nothing if the tab or the section is gone.
+    pub fn move_tab(&mut self, id: TabId, section: Option<SectionId>, before: Option<TabId>) {
+        let Some(from) = self.tabs.iter().position(|tab| tab.id == id) else { return };
+        if before == Some(id) || section.is_some_and(|s| self.section(s).is_none()) {
+            return;
+        }
+        let active = self.active_term();
+        let mut tab = self.tabs.remove(from);
+        tab.section = section;
+        let to = self.tabs.iter().position(|t| Some(t.id) == before && t.section == section);
+        self.tabs.insert(to.unwrap_or(self.tabs.len()), tab);
+        if let Some(active) = active {
+            self.focus(active);
+        }
+        self.sort_tabs();
+    }
+
+    /// Moves a section with everything in it, like `move_tab`. Does nothing if that would form a loop.
+    pub fn move_section(&mut self, id: SectionId, parent: Option<SectionId>, before: Option<SectionId>) {
+        let Some(from) = self.sections.iter().position(|s| s.id == id) else { return };
+        if before == Some(id) || self.is_within(parent, id) || parent.is_some_and(|p| self.section(p).is_none()) {
+            return;
+        }
+        let mut section = self.sections.remove(from);
+        section.parent = parent;
+        let to = self.sections.iter().position(|s| Some(s.id) == before && s.parent == parent);
+        self.sections.insert(to.unwrap_or(self.sections.len()), section);
+        self.sort_tabs();
+    }
+
+    pub fn tab(&self, id: TabId) -> Option<&Tab> {
+        self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    /// The tab shown after this one in the same section.
+    pub fn tab_after(&self, id: TabId) -> Option<TabId> {
+        let section = self.tab(id)?.section;
+        self.tabs.iter().filter(|tab| tab.section == section).skip_while(|tab| tab.id != id).nth(1).map(|tab| tab.id)
+    }
+
+    /// The section shown after this one with the same parent.
+    pub fn section_after(&self, id: SectionId) -> Option<SectionId> {
+        let parent = self.section(id)?.parent;
+        self.sections.iter().filter(|s| s.parent == parent).skip_while(|s| s.id != id).nth(1).map(|s| s.id)
+    }
+
     /// Whether `inner` is this section or somewhere inside it.
-    fn is_within(&self, mut inner: Option<SectionId>, id: SectionId) -> bool {
+    pub fn is_within(&self, mut inner: Option<SectionId>, id: SectionId) -> bool {
         while let Some(at) = inner {
             if at == id {
                 return true;
@@ -586,6 +633,65 @@ mod tests {
         m.delete_section(outer);
         assert_eq!(tree(&m), ["inner", " deep", " 1", "b", " 3", "2", "4", "5"]);
         assert_eq!((m.active_term(), m.active_section()), (Some(2), None));
+    }
+
+    #[test]
+    fn moving_a_tab_keeps_the_active_one() {
+        let mut m = Model::default();
+        let [a, b] = ["a", "b"].map(|name| m.add_section(None, name));
+        for (id, section) in [(1, Some(a)), (2, Some(a)), (3, Some(b)), (4, None), (5, None)] {
+            m.open_in_new_tab(id, "x", section);
+        }
+        m.split_active(6);
+        m.focus(5);
+        // The IDs of these tabs are those of their first terminals.
+        for active in [1, 4, 5] {
+            m.focus(active);
+            for (id, section, before, expected) in [
+                (4, Some(a), None, ["a", " 1", " 2", " 4", "b", " 3", "5"]),
+                (4, Some(a), Some(1), ["a", " 4", " 1", " 2", "b", " 3", "5"]),
+                (4, Some(a), Some(2), ["a", " 1", " 4", " 2", "b", " 3", "5"]),
+                (4, Some(a), Some(4), ["a", " 1", " 4", " 2", "b", " 3", "5"]),
+                (4, Some(b), Some(1), ["a", " 1", " 2", "b", " 3", " 4", "5"]), // `before` is elsewhere.
+                (4, Some(99), None, ["a", " 1", " 2", "b", " 3", " 4", "5"]),
+                (99, None, None, ["a", " 1", " 2", "b", " 3", " 4", "5"]),
+                (4, None, None, ["a", " 1", " 2", "b", " 3", "5", "4"]),
+                (4, None, Some(5), ["a", " 1", " 2", "b", " 3", "4", "5"]),
+            ] {
+                m.move_tab(id, section, before);
+                assert_eq!(tree(&m), expected, "{id} to {section:?} before {before:?}");
+                assert_eq!(m.active_term(), Some(active));
+            }
+        }
+        assert_eq!((m.tab_after(1), m.tab_after(2), m.tab_after(4), m.tab_after(5)), (Some(2), None, Some(5), None));
+    }
+
+    #[test]
+    fn a_section_moves_with_everything_in_it() {
+        let mut m = Model::default();
+        let [a, b, c] = ["a", "b", "c"].map(|name| m.add_section(None, name));
+        let inner = m.add_section(Some(a), "in");
+        for (id, section) in [(1, Some(inner)), (2, Some(a)), (3, Some(b)), (4, None)] {
+            m.open_in_new_tab(id, "x", section);
+        }
+        m.focus(2);
+        for (id, parent, before, expected) in [
+            (a, None, None, ["b", " 3", "c", "a", " in", "  1", " 2", "4"]),
+            (a, None, Some(c), ["b", " 3", "a", " in", "  1", " 2", "c", "4"]),
+            (a, Some(b), None, ["b", " a", "  in", "   1", "  2", " 3", "c", "4"]),
+            (c, Some(b), Some(a), ["b", " c", " a", "  in", "   1", "  2", " 3", "4"]),
+            // Into itself, or into what it contains.
+            (b, Some(b), None, ["b", " c", " a", "  in", "   1", "  2", " 3", "4"]),
+            (b, Some(inner), None, ["b", " c", " a", "  in", "   1", "  2", " 3", "4"]),
+            (b, None, Some(b), ["b", " c", " a", "  in", "   1", "  2", " 3", "4"]),
+            (b, Some(99), None, ["b", " c", " a", "  in", "   1", "  2", " 3", "4"]),
+            (99, None, None, ["b", " c", " a", "  in", "   1", "  2", " 3", "4"]),
+        ] {
+            m.move_section(id, parent, before);
+            assert_eq!(tree(&m), expected, "{id} to {parent:?} before {before:?}");
+            assert_eq!(m.active_term(), Some(2));
+        }
+        assert_eq!((m.section_after(c), m.section_after(a), m.section_after(b)), (Some(a), None, None));
     }
 
     #[test]

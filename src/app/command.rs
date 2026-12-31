@@ -35,6 +35,10 @@ pub enum Command {
     ToggleSection(SectionId),
     /// Removes a section, and moves its tabs and sections up one level.
     DeleteSection(SectionId),
+    /// Moves a tab into this section, or outside any, before another tab there or to the end.
+    MoveTab(TabId, Option<SectionId>, Option<TabId>),
+    /// Moves a section with everything in it, in the same way.
+    MoveSection(SectionId, Option<SectionId>, Option<SectionId>),
     /// Opens a terminal next to the active pane, in the same directory.
     Split,
     /// Closes the active pane.

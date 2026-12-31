@@ -60,6 +60,20 @@ A collapsed section hides its tabs and sections, and everything in them keeps ru
 
 Deleting a section moves its tabs and sections up one level. It closes no tab and stops nothing, so cabostty does not ask first.
 
+### Rearranging tabs and sections
+
+Drag a tab or a section in the sidebar to move it. A section moves with everything in it. A line or an outline shows where it will go.
+
+| To | Drop it |
+|---|---|
+| Put it at the end of a section | On the section |
+| Put it between others | Between two tabs, or a section between two sections |
+| Move it out of all sections | On the empty space below the list |
+
+Press Esc while dragging to cancel. Dropping where nothing is shown, such as on the terminal, changes nothing. A section cannot go into itself or into a section it contains. Near the top or bottom of a long list, dragging scrolls it.
+
+Moving restarts no shell, and the active tab stays active. The numbers for ⌘1 to ⌘9 follow the new order.
+
 ### Working with Claude Code
 
 Run `claude` in any pane as usual. cabostty checks every terminal's foreground process about every 0.7 seconds:
@@ -169,7 +183,7 @@ If `LANG` is not set, as when cabostty is opened from the Finder, it is set to `
 When you quit and open cabostty again, it restores:
 
 - the tabs, their order and which one was active
-- sections, their names and how they are nested, including empty ones, and which ones are collapsed
+- sections, including empty ones, with their names, their order, how they are nested and which ones are collapsed
 - the panes in each tab, their widths and which one was active
 - tab names and agent names you set
 - each pane's working directory (if a directory no longer exists, its closest existing parent)

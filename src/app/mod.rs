@@ -340,6 +340,8 @@ impl App {
             }
             Command::ToggleSection(id) => self.model.toggle_section(id),
             Command::DeleteSection(id) => self.model.delete_section(id),
+            Command::MoveTab(id, section, before) => self.model.move_tab(id, section, before),
+            Command::MoveSection(id, parent, before) => self.model.move_section(id, parent, before),
             Command::Split => {
                 self.split(ctx, self.active_cwd());
             }
@@ -574,6 +576,8 @@ mod tests {
         crosses: Vec<Pos2>,
         /// Filled rectangles drawn in the last frame.
         fills: Vec<Rect>,
+        /// Lines and outlines in the accent color drawn in the last frame, such as where a dragged row will go.
+        hints: Vec<Rect>,
         /// The app asked to close the window in the last frame.
         closing: bool,
         // Dropped last, after the shells.
@@ -590,8 +594,17 @@ mod tests {
             let claude = Some(home.0.join(".claude"));
             let paths = Paths { home: Some(home.0.clone()), claude, shell: Some(home.shell()) };
             let app = App::start(&ctx, paths);
-            let mut h =
-                Self { app, ctx, time: 0.0, texts: vec![], crosses: vec![], fills: vec![], closing: false, home };
+            let mut h = Self {
+                app,
+                ctx,
+                time: 0.0,
+                texts: vec![],
+                crosses: vec![],
+                fills: vec![],
+                hints: vec![],
+                closing: false,
+                home,
+            };
             h.frame(vec![]);
             h
         }
@@ -619,12 +632,18 @@ mod tests {
             self.texts.clear();
             self.crosses.clear();
             self.fills.clear();
+            self.hints.clear();
+            let accent = self.app.config.style.colors.accent;
             for clipped in output.shapes {
                 match clipped.shape {
                     Shape::Text(text) => {
                         self.texts.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
                     }
                     Shape::Rect(shape) if shape.fill != egui::Color32::TRANSPARENT => self.fills.push(shape.rect),
+                    Shape::Rect(shape) if shape.stroke.color == accent => self.hints.push(shape.rect),
+                    Shape::LineSegment { points: [a, b], stroke } if a.y == b.y && stroke.color == accent => {
+                        self.hints.push(Rect::from_two_pos(a, b));
+                    }
                     // Only one of the two lines of a × goes down to the right.
                     Shape::LineSegment { points: [a, b], .. } if a.x < b.x && a.y < b.y => {
                         self.crosses.push(a + (b - a) / 2.0);
@@ -1816,6 +1835,210 @@ mod tests {
         assert_eq!(h.tree(), ["1", "2"]);
     }
 
+    impl Harness {
+        /// Presses the button on a row and moves the pointer to `to`, without releasing it.
+        fn drag(&mut self, name: &str, to: Pos2) {
+            let from = self.row(name);
+            // Too late to be a double click with the one before.
+            self.time += 1.0;
+            self.frame(vec![Event::PointerMoved(from)]);
+            self.hold(from);
+            self.frame(vec![Event::PointerMoved(to)]);
+            self.frame(vec![]);
+        }
+
+        fn drag_and_drop(&mut self, name: &str, to: Pos2) {
+            self.drag(name, to);
+            assert_eq!(self.hints.len(), 1, "it shows where {name} will go");
+            self.release(to);
+            self.frame(vec![]);
+            assert!(self.hints.is_empty() && !self.dragging());
+        }
+
+        fn dragging(&self) -> bool {
+            egui::DragAndDrop::has_any_payload(&self.ctx)
+        }
+
+        /// The upper or lower end of a row.
+        fn edge(&mut self, name: &str, side: f32) -> Pos2 {
+            self.row(name) + vec2(0.0, 9.0 * side)
+        }
+
+        fn shells(&self) -> Vec<(TermId, Option<u32>)> {
+            let mut shells: Vec<_> = self.app.sessions.iter().map(|(&id, s)| (id, s.tty)).collect();
+            shells.sort();
+            shells
+        }
+    }
+
+    const BELOW: Pos2 = pos2(100.0, 600.0);
+
+    #[test]
+    fn dragging_moves_tabs() {
+        let mut h = nested("drag-tab", 1);
+        let shells = h.shells();
+        let check = |h: &mut Harness, expected: &[&str]| {
+            assert_eq!(h.tree(), expected);
+            assert_eq!((h.app.model.active_term(), h.shells()), (Some(2), shells.clone()));
+            assert!(h.app.rename.is_none() && h.app.model.sections.iter().all(|s| !s.collapsed));
+        };
+        check(&mut h, &["outer", " inner", "  1", " 2", "3"]);
+        let to = h.row("inner");
+        h.drag_and_drop("t3", to);
+        check(&mut h, &["outer", " inner", "  1", "  3", " 2"]);
+        let to = h.edge("t1", -1.0);
+        h.drag_and_drop("t3", to);
+        check(&mut h, &["outer", " inner", "  3", "  1", " 2"]);
+        let to = h.edge("t1", 1.0);
+        h.drag_and_drop("t3", to);
+        check(&mut h, &["outer", " inner", "  1", "  3", " 2"]);
+        // The active tab, and to where it is already.
+        let to = h.edge("t3", 1.0);
+        h.drag_and_drop("t2", to);
+        check(&mut h, &["outer", " inner", "  1", "  3", "  2"]);
+        h.drag_and_drop("t2", to);
+        check(&mut h, &["outer", " inner", "  1", "  3", "  2"]);
+        h.drag_and_drop("t1", BELOW);
+        h.drag_and_drop("t2", BELOW);
+        check(&mut h, &["outer", " inner", "  3", "1", "2"]);
+
+        let mut h = h.restart();
+        assert_eq!(h.shown(), ["outer", "inner", "t3", "t1", "t2"]);
+        assert_eq!(h.app.model.tabs[h.app.model.active].label(), "t2");
+    }
+
+    #[test]
+    fn dragging_moves_sections() {
+        let mut h = nested("drag-section", 0);
+        h.new_section();
+        h.enter("other");
+        let shells = h.shells();
+        assert_eq!(h.tree(), ["outer", " inner", "  1", " 2", "other", "3"]);
+        // Into itself, into what it contains, and onto a tab.
+        for to in ["outer", "inner", "t1", "t3"] {
+            let to = h.row(to) + vec2(20.0, 0.0);
+            h.drag("outer", to);
+            assert!(h.dragging() && h.hints.is_empty());
+            h.release(to);
+            assert_eq!(h.tree(), ["outer", " inner", "  1", " 2", "other", "3"]);
+        }
+        let to = h.edge("outer", -1.0);
+        h.drag_and_drop("other", to);
+        assert_eq!(h.tree(), ["other", "outer", " inner", "  1", " 2", "3"]);
+        let to = h.row("other");
+        h.drag_and_drop("inner", to);
+        assert_eq!(h.tree(), ["other", " inner", "  1", "outer", " 2", "3"]);
+        // Between a section and the first one in it.
+        let to = h.edge("other", 1.0);
+        h.drag_and_drop("outer", to);
+        assert_eq!(h.tree(), ["other", " outer", "  2", " inner", "  1", "3"]);
+        h.drag_and_drop("outer", BELOW);
+        assert_eq!(h.tree(), ["other", " inner", "  1", "outer", " 2", "3"]);
+        // A collapsed section takes what it hides along.
+        let inner = h.row("inner");
+        h.click(inner);
+        let to = h.edge("outer", -1.0);
+        h.drag_and_drop("inner", to);
+        assert_eq!(h.tree(), ["other", "inner", " 1", "outer", " 2", "3"]);
+        let to = h.edge("inner", 1.0);
+        h.drag_and_drop("other", to);
+        assert_eq!(h.tree(), ["inner", " 1", "other", "outer", " 2", "3"]);
+        assert_eq!((h.app.model.active_term(), h.shells()), (Some(1), shells));
+
+        let mut h = h.restart();
+        assert_eq!(h.shown(), ["inner", "other", "outer", "t2", "t3"]);
+        assert_eq!(h.tree(), ["inner", " 1", "other", "outer", " 2", "3"]);
+    }
+
+    #[test]
+    fn a_drag_can_be_canceled() {
+        let mut h = nested("drag-cancel", 0);
+        h.wait_for_shell();
+        // What `cat` shows for Escape, if it reached the terminal.
+        h.enter("cat -v");
+        let tree = h.tree();
+        let to = h.row("inner");
+        h.drag("t3", to);
+        assert!(h.dragging());
+        h.press(Modifiers::NONE, Key::Escape);
+        assert!(!h.dragging() && h.hints.is_empty());
+        // The button is still down.
+        h.frame(vec![Event::PointerMoved(to + vec2(3.0, 0.0))]);
+        assert!(!h.dragging() && h.hints.is_empty());
+        h.release(to);
+        assert_eq!((h.tree(), h.active()), (tree.clone(), (0, 0)));
+        h.enter("typed");
+        h.wait("the text arrives", |app| screen(app).contains("typed"));
+        assert!(!screen(&h.app).contains("^["), "Escape must not reach the terminal");
+
+        // Outside the list.
+        let to = pos2(800.0, 400.0);
+        h.drag("t3", to);
+        assert!(h.dragging() && h.hints.is_empty());
+        h.release(to);
+        assert_eq!((h.tree(), h.dragging()), (tree.clone(), false));
+
+        // The buttons on a row do not move it.
+        let row = h.row("t3");
+        h.frame(vec![Event::PointerMoved(row)]);
+        let cross = pos2(h.sidebar_right() - 12.0, row.y);
+        h.time += 1.0;
+        h.frame(vec![Event::PointerMoved(cross)]);
+        h.hold(cross);
+        let to = h.row("inner");
+        h.frame(vec![Event::PointerMoved(to)]);
+        assert!(!h.dragging());
+        h.release(to);
+        assert_eq!(h.tree(), tree);
+    }
+
+    #[test]
+    fn a_drag_ends_when_its_tab_disappears() {
+        let mut h = nested("drag-exit", 2);
+        h.wait_for_shell();
+        let to = h.row("inner");
+        h.drag("t3", to);
+        assert!(h.dragging());
+        h.enter("exit");
+        h.wait("the tab closed", |app| app.model.tabs.len() == 2);
+        assert!(!h.dragging() && h.hints.is_empty());
+        h.release(to);
+        h.frame(vec![]);
+        assert_eq!(h.tree(), ["outer", " inner", "  1", " 2"]);
+        assert_eq!(h.app.error, None);
+    }
+
+    #[test]
+    fn a_drag_continues_when_another_tab_disappears() {
+        let mut h = nested("drag-other-exit", 0);
+        h.wait_for_shell();
+        h.drag("t3", BELOW);
+        h.enter("exit");
+        h.wait("the tab closed", |app| app.model.tabs.len() == 2);
+        assert!(h.dragging());
+        let to = h.row("inner");
+        h.frame(vec![Event::PointerMoved(to)]);
+        h.release(to);
+        assert_eq!(h.tree(), ["outer", " inner", "  3", " 2"]);
+    }
+
+    #[test]
+    fn dragging_scrolls_a_long_list() {
+        let sections: Vec<_> = (0..41).map(|i| format!(r#"{{"name":"s{i}"}}"#)).collect();
+        let mut h = start_with(
+            "drag-long",
+            &format!(r#"{{"workspaces":[{{"tabs":[{{}}]}}],"sections":[{}]}}"#, sections.join(",")),
+        );
+        let to = pos2(100.0, 695.0);
+        h.drag("s0", to);
+        for _ in 0..300 {
+            h.frame(vec![]);
+        }
+        h.release(to);
+        let names: Vec<_> = h.app.model.sections.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!((names[0], names[40]), ("s1", "s0"), "the end of the list has space to drop on");
+    }
+
     #[test]
     fn the_list_of_agents_includes_those_in_collapsed_sections() {
         let mut h = nested("collapse-agent", 0);
@@ -1912,8 +2135,17 @@ mod tests {
         let ctx = egui::Context::default();
         let paths = Paths { home: Some(home.0.clone()), claude: None, shell: no_shell() };
         let app = App::start(&ctx, paths);
-        let mut h =
-            Harness { app, ctx, time: 0.0, texts: vec![], crosses: vec![], fills: vec![], closing: false, home };
+        let mut h = Harness {
+            app,
+            ctx,
+            time: 0.0,
+            texts: vec![],
+            crosses: vec![],
+            fills: vec![],
+            hints: vec![],
+            closing: false,
+            home,
+        };
         h.poll();
         h.poll();
         assert!(h.app.model.tabs.is_empty() && !h.closing);
