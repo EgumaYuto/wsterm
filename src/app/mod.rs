@@ -22,7 +22,7 @@ use self::restore::{Storage, first_dir};
 use self::updates::Updates;
 use crate::i18n::t;
 use crate::model::{Model, TermId};
-use crate::process;
+use crate::process::{self, ClaudeSession};
 use crate::style;
 use crate::terminal::colors;
 use crate::terminal::session::{Session, Size};
@@ -260,7 +260,8 @@ impl App {
 
     /// Checks foreground processes to track Claude Code starting and stopping, and to update workspace names.
     fn poll_processes(&mut self) {
-        // What the panes show: IDs of their own sessions, and arguments and titles to find attached ones.
+        let running = self.paths.claude.as_deref().map(process::sessions_in).unwrap_or_default();
+        // What the panes show: IDs of their own sessions, and processes of attached ones.
         let (mut ids, mut shown) = (Vec::new(), Vec::new());
         for (&id, session) in &self.sessions {
             let Some(pid) = session.foreground_pid() else { continue };
@@ -273,12 +274,11 @@ impl App {
             if let Some(pane) = self.model.pane_mut(id) {
                 let claude = self.paths.claude.as_deref().filter(|_| agent);
                 let session = claude.and_then(|dir| process::session_in(dir, pid));
-                pane.status = session.as_ref().and_then(|s| s.1);
+                let attached = process::attached(&running, &argv, &pane.title).filter(|_| agent);
+                pane.status = attached.map_or_else(|| session.as_ref().and_then(|s| s.1), |s| s.status);
                 ids.extend(session.as_ref().map(|s| s.0.clone()));
-                pane.set_session(session.map(|s| s.0));
-                if agent {
-                    shown.push((argv, pane.title.clone()));
-                }
+                shown.extend(attached.map(|s| s.pid));
+                pane.set_session(session.map(|s| s.0), attached.map(|s| s.attached()));
             }
             if let Some(name) = name {
                 self.model.set_auto_name(id, name);
@@ -287,17 +287,14 @@ impl App {
                 pane.cwd = cwd;
             }
         }
-        self.find_other_agents(&ids, &shown);
+        self.find_other_agents(&running, &ids, &shown);
     }
 
-    /// Lists every running Claude Code that no pane shows.
-    fn find_other_agents(&mut self, ids: &[String], shown: &[(Vec<String>, String)]) {
-        let running = self.paths.claude.as_deref().map(process::sessions_in).unwrap_or_default();
-        let attached: Vec<_> =
-            shown.iter().filter_map(|(argv, title)| process::attached(&running, argv, title)).map(|s| s.pid).collect();
+    /// Lists the sessions that no pane shows. `ids` and `shown` are those of the panes.
+    fn find_other_agents(&mut self, running: &[ClaudeSession], ids: &[String], shown: &[i32]) {
         let in_pane = |pid| process::info(pid).is_some_and(|p| self.sessions.values().any(|s| s.tty == Some(p.tty)));
         let others = running.iter().filter(|s| {
-            !attached.contains(&s.pid) && !s.id.as_ref().is_some_and(|id| ids.contains(id)) && !in_pane(s.pid)
+            !shown.contains(&s.pid) && !s.id.as_ref().is_some_and(|id| ids.contains(id)) && !in_pane(s.pid)
         });
         self.model.others = others.map(|s| s.describe()).collect();
     }
@@ -333,6 +330,7 @@ impl App {
             Command::SetName(Target::Pane(id), name) => self.model.rename_agent(id, &name),
             Command::Select(index) => self.model.select(index),
             Command::Focus(id) => self.model.focus(id),
+            Command::Attach(job) => self.attach(ctx, &job),
             Command::CycleWorkspace(step) => self.model.cycle(step),
             Command::CyclePane(step) => self.model.cycle_pane(step),
             Command::ToggleOthers => self.model.others_collapsed = !self.model.others_collapsed,
@@ -479,6 +477,7 @@ mod tests {
     use crate::state::{State, Store};
     use crate::update::{self, Update};
     use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, pos2, vec2};
+    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
     pub(super) const CMD: Modifiers = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
@@ -979,8 +978,18 @@ mod tests {
         for text in [&heading(2), "in background", &detail, "dir", t!("agent.terminal")] {
             assert!(h.shows(text), "{text} is not in {:?}", h.texts);
         }
-        h.click_text("dir");
-        assert_eq!(h.ids(), [[1]], "a click on a row does nothing");
+        for text in ["in background", "dir"] {
+            h.click_text(text);
+            assert_eq!(h.ids(), [[1]], "neither has an ID to open it with");
+        }
+        assert!(!h.shows(t!("sidebar.open_elsewhere")));
+        // A click hides the tooltip until the pointer moves.
+        let row = h.row("dir");
+        h.time += 1.0;
+        h.frame(vec![Event::PointerMoved(row + vec2(3.0, 0.0))]);
+        h.time += 1.0;
+        (0..3).for_each(|_| h.frame(vec![]));
+        assert!(h.shows(t!("sidebar.open_elsewhere")), "{:?}", h.texts);
 
         h.click_text(&heading(2));
         h.frame(vec![]);
@@ -1010,7 +1019,9 @@ mod tests {
         assert_eq!(h.others(), [""; 0]);
         // It still runs when it is suspended, but not in another terminal.
         h.app.model.pane_mut(1).unwrap().agent = false;
-        h.app.find_other_agents(&[], &[]);
+        let running = process::sessions_in(&h.home.0.join(".claude"));
+        assert_eq!(running.len(), 1);
+        h.app.find_other_agents(&running, &[], &[]);
         assert_eq!(h.others(), [""; 0]);
 
         let _same = Outside::new(&h, &format!(r#"{id},"name":"same session""#));
@@ -1041,6 +1052,103 @@ mod tests {
         h.enter(&format!("'{claude}' -c 'printf \"\\e]0;Review\\a\"; sleep 600; :' x agents"));
         h.wait("claude agents opened the session", |app| app.model.others.is_empty());
         assert_eq!(h.app.model.agents().count(), 2);
+    }
+
+    /// Uses a shell that ignores the configuration of the user, and where `claude` runs `script`.
+    fn fake_claude(home: &Home, script: &str) -> PathBuf {
+        let bin = home.0.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        // zsh runs the file named by its first argument, so `claude attach` runs the script `attach`
+        // in the current directory. A symlink keeps `claude` as the name of the program.
+        std::os::unix::fs::symlink("/bin/zsh", bin.join("claude")).unwrap();
+        std::fs::create_dir_all(home.0.join("project")).unwrap();
+        std::fs::write(home.0.join("project/attach"), script).unwrap();
+        let shell = home.0.join("shell");
+        let path = format!("#!/bin/sh\nPATH='{}':/usr/bin:/bin exec /bin/zsh -f\n", bin.display());
+        std::fs::write(&shell, path).unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        shell
+    }
+
+    #[test]
+    fn a_click_opens_a_background_session_in_one_pane() {
+        let mut h = Harness::new("attach");
+        h.app.paths.shell = Some(fake_claude(&h.home, "echo attached-$1-$((40+2))\nsleep 600\n:\n"));
+        let cwd = h.home.0.join("project");
+        let id = "ed5aef47-9f7a-41b7-b774-429fb6d361e3";
+        let mut session = Outside::new(
+            &h,
+            &format!(
+                r#""jobId":"ed5aef47","sessionId":"{id}","name":"Review","kind":"bg","status":"waiting","cwd":"{}""#,
+                cwd.display()
+            ),
+        );
+        h.poll();
+        assert_eq!(h.others(), ["Review"]);
+        h.frame(vec![]);
+        h.click_text("Review");
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2]], (1, 0)));
+        // Before Claude Code has started.
+        h.press(CMD, Key::Num1);
+        h.click_text("Review");
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2]], (1, 0)));
+
+        h.wait("claude attach started", |app| app.model.active_pane().unwrap().agent);
+        h.wait("it got the ID", |app| screen(app).contains("attached-ed5aef47-42"));
+        h.frame(vec![]);
+        assert_eq!(h.others(), [""; 0], "shown only as an agent of ours");
+        let pane = h.app.model.active_pane().unwrap();
+        assert_eq!((pane.agent_label(), pane.status), ("Review", Some(crate::model::Status::Waiting)));
+        assert_eq!((pane.session.as_deref(), pane.cwd.as_ref()), (None, Some(&cwd)));
+        assert!(h.shows("Review") && h.shows(&format!("Review · {}", t!("agent.waiting"))), "{:?}", h.texts);
+
+        // The list can be older than the pane.
+        h.press(CMD, Key::Num1);
+        h.app.run(&h.ctx.clone(), Command::Attach("ed5aef47".into()));
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2]], (1, 0)));
+
+        // Nothing resumes it at the next start.
+        h.poll();
+        assert!(State::capture(&h.app.model, 0.0).workspaces[1].panes[0].session.is_none());
+
+        // The first try only asks.
+        h.press(CMD, Key::W);
+        h.press(CMD, Key::W);
+        assert_eq!(h.ids(), [[1]]);
+        h.poll();
+        assert_eq!(h.others(), ["Review"]);
+        assert!(session.0.try_wait().unwrap().is_none(), "it still runs");
+    }
+
+    #[test]
+    fn a_double_click_opens_only_one_session() {
+        let mut h = Harness::new("attach-double");
+        h.app.paths.shell = Some(fake_claude(&h.home, "sleep 600\n:\n"));
+        let session =
+            |job: &str, at: u32| format!(r#""jobId":"{job}","name":"{job}","kind":"bg","startedAt":9999999999999{at}"#);
+        let _sessions =
+            [("aaaa1111", 1), ("bbbb2222", 2), ("cccc3333", 3)].map(|(job, at)| Outside::new(&h, &session(job, at)));
+        h.poll();
+        assert_eq!(h.others(), ["aaaa1111", "bbbb2222", "cccc3333"]);
+        h.frame(vec![]);
+        let row = h.row("cccc3333");
+        h.click(row);
+        // The new workspace moves the list down, so another row is under the pointer now.
+        h.frame(vec![]);
+        h.click_again(row);
+        assert_eq!(h.ids(), [[1], [2]]);
+        assert_eq!(h.app.model.attached_to("cccc3333"), Some(2));
+    }
+
+    #[test]
+    fn an_id_with_unexpected_characters_is_never_opened() {
+        let mut h = Harness::new("attach-id");
+        let _session = Outside::new(&h, r#""jobId":"aaaa1111;date","name":"Review","kind":"bg""#);
+        h.poll();
+        h.frame(vec![]);
+        h.click_text("Review");
+        h.app.run(&h.ctx.clone(), Command::Attach("aaaa1111;date".into()));
+        assert_eq!(h.ids(), [[1]]);
     }
 
     #[test]

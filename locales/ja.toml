@@ -28,6 +28,8 @@ open_directory = "ディレクトリを選んで開く (⌘O)"
 rename_workspace = "ダブルクリックで名前を変更 (⌘R)"
 rename_agent = "ダブルクリックで名前を変更 (⇧⌘R)"
 choose_directory = "ディレクトリを開く"
+attach = "クリックで新しい Workspace に開く"
+open_elsewhere = "別のターミナルで開いているため、cabostty では表示できません"
 
 [notice]
 close_running = "Claude Code が実行中です。閉じるにはもう一度 ⌘W を押してください。"

@@ -1,4 +1,4 @@
-//! Saving the workspaces, and reopening them at the next start.
+//! Saving the workspaces, reopening them at the next start, and reopening sessions of Claude Code.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -7,7 +7,7 @@ use eframe::egui;
 
 use super::App;
 use crate::i18n::t;
-use crate::model::TermId;
+use crate::model::{Attached, TermId};
 use crate::process;
 use crate::state::{State, Store};
 
@@ -94,6 +94,26 @@ impl App {
         if let (Some(pane), Some(s)) = (self.model.pane_mut(id), self.sessions.get(&id)) {
             s.write(format!("{command}\r").into_bytes());
             pane.session = session;
+            pane.resuming = Some(Instant::now());
+        }
+    }
+
+    /// Shows a background session in a new workspace, or selects the pane that shows it already.
+    pub(super) fn attach(&mut self, ctx: &egui::Context, job: &str) {
+        let Some(command) = process::attach_command(job) else { return };
+        // The list may be out of date: the session can have ended, or have been opened by hand.
+        self.poll_processes();
+        if let Some(id) = self.model.attached_to(job) {
+            self.model.focus(id);
+            return;
+        }
+        let Some(agent) = self.model.others.iter().find(|a| a.job.as_deref() == Some(job)) else { return };
+        let attached = Attached { job: agent.job.clone(), name: Some(agent.label.clone()) };
+        let (cwd, _) = remaining_dir(agent.cwd.clone());
+        let Some(id) = self.open(ctx, cwd, true) else { return };
+        if let (Some(pane), Some(s)) = (self.model.pane_mut(id), self.sessions.get(&id)) {
+            s.write(format!("{command}\r").into_bytes());
+            pane.attached = Some(attached);
             pane.resuming = Some(Instant::now());
         }
     }

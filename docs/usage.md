@@ -30,6 +30,7 @@ With nothing to restore, cabostty opens one workspace in `~/.cabostty/ws`, creat
 |---|---|
 | Open a terminal in a new workspace | ⌘T, or the `+` button in the sidebar |
 | Choose a directory and open it in a new workspace | ⌘O, or the 📂 button in the sidebar |
+| Open a background session of Claude Code | Click it under "Other agents" in the sidebar |
 | Split the current pane and open a terminal on its right | ⌘D |
 
 ⌘T and ⌘D start in the working directory of the current terminal. The ⌘O dialog also starts there, and can create a new directory.
@@ -59,9 +60,11 @@ Claude Code that runs outside cabostty is listed below that, under "Other agents
 - **Background** (two stacked sheets): started with `claude --bg`, for example.
 - **Another terminal** (a window with a prompt): runs in another terminal app.
 
-Click the heading to collapse the list or show it again. Clicking an entry does nothing. While a pane shows a background session, through `claude attach` or `claude agents`, that session is not listed here. The heading is hidden when there is nothing to list.
+Click the heading to collapse the list or show it again. The heading is hidden when there is nothing to list.
 
-To find all this, cabostty reads the arguments, working directory, terminal and start time of processes, and the files in `~/.claude/sessions` (or in `sessions` under `CLAUDE_CONFIG_DIR`). It uses the ID, name, directory, kind, status and start time of each session, and only reads these files.
+Click a background session to open it. cabostty opens a new workspace in the session's directory and types `claude attach` with the session's ID into the shell. While a pane shows a background session, through a click, `claude attach` or `claude agents`, the session appears under "Agents" with its name and status instead of here. Closing the pane leaves the session running, and it is listed here again. Sessions in another terminal cannot be opened, because cabostty cannot take over their screen.
+
+To find all this, cabostty reads the arguments, working directory, terminal and start time of processes, and the files in `~/.claude/sessions` (or in `sessions` under `CLAUDE_CONFIG_DIR`). It uses the IDs, name, directory, kind, status and start time of each session, and only reads these files.
 
 Some keys behave differently to suit Claude Code:
 
@@ -143,7 +146,7 @@ When you quit and open cabostty again, it restores:
 
 The shells themselves start fresh. Screen contents and scrollback are not kept.
 
-To resume a session, cabostty types `claude --resume` with the session's ID into the new shell. Options you had passed to `claude`, such as `--model`, are not repeated. A session without any messages starts as a new one, and a session whose directory no longer exists is not resumed. To start with plain shells instead, uncheck **Resume sessions at launch** in the settings, or set `resume = false` under `[claude]`.
+To resume a session, cabostty types `claude --resume` with the session's ID into the new shell. Options you had passed to `claude`, such as `--model`, are not repeated. A session without any messages starts as a new one, and a session whose directory no longer exists is not resumed. A pane that showed a background session starts as a plain shell, and the session keeps running on its own. To start with plain shells instead, uncheck **Resume sessions at launch** in the settings, or set `resume = false` under `[claude]`.
 
 State is saved about every 0.7 seconds while cabostty runs, and when it quits, to `~/Library/Application Support/cabostty/state.json`. If that file is broken, cabostty shows an error, starts with a new workspace and keeps the file as `state.json.broken`. If it cannot be read at all, for example because of its permissions, cabostty leaves it as it is and saves nothing until the next launch.
 
