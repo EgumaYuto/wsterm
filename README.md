@@ -6,7 +6,7 @@ A macOS terminal for working alongside Claude Code.
 
 cabostty (kah-BOSS-tee) is named after kabosu, a green Japanese citrus, and tty.
 
-See the [website](https://wsterm-ubzewn.amplify.app) for an overview, and [docs/usage.md](docs/usage.md) ([日本語](docs/usage.ja.md)) for a full guide.
+See [docs/usage.md](docs/usage.md) ([日本語](docs/usage.ja.md)) for a full guide.
 
 ## Install
 
