@@ -145,15 +145,11 @@ fn clean(name: &str) -> Option<String> {
 }
 
 impl Model {
-    fn new_ws(&mut self, pane: Pane, auto_name: &str) -> Workspace {
-        self.next_ws += 1;
-        Workspace { id: self.next_ws, name: None, auto_name: auto_name.to_owned(), panes: vec![pane], active: 0 }
-    }
-
     /// New terminal: creates a workspace and puts the terminal in it.
     pub fn open_in_new_workspace(&mut self, id: TermId, auto_name: &str) {
-        let ws = self.new_ws(Pane::new(id), auto_name);
-        self.workspaces.push(ws);
+        self.next_ws += 1;
+        let (auto_name, panes) = (auto_name.to_owned(), vec![Pane::new(id)]);
+        self.workspaces.push(Workspace { id: self.next_ws, name: None, auto_name, panes, active: 0 });
         self.active = self.workspaces.len() - 1;
     }
 
@@ -208,34 +204,6 @@ impl Model {
         if let Some((w, t)) = self.find(id) {
             self.active = w;
             self.workspaces[w].active = t;
-        }
-    }
-
-    /// Records that Claude Code started or stopped.
-    ///
-    /// If the terminal shares its workspace with other panes, it moves to a new
-    /// workspace of its own. If it is alone, it keeps the current workspace.
-    /// A resumed agent also stays, because the user had it there.
-    pub fn set_agent(&mut self, id: TermId, running: bool, auto_name: &str) {
-        let Some((w, t)) = self.find(id) else { return };
-        let started = running && !self.workspaces[w].panes[t].agent;
-        self.workspaces[w].panes[t].agent = running;
-        let resumed = self.workspaces[w].panes[t].resuming.is_some();
-        if !started || resumed || self.workspaces[w].panes.len() == 1 {
-            return;
-        }
-        let was_active = self.active_term() == Some(id);
-        let ws = &mut self.workspaces[w];
-        let pane = ws.panes.remove(t);
-        if ws.active > t || ws.active == ws.panes.len() {
-            ws.active -= 1;
-        }
-        let new = self.new_ws(Pane { width: 1.0, ..pane }, auto_name);
-        self.workspaces.insert(w + 1, new);
-        if was_active {
-            self.active = w + 1;
-        } else if self.active > w {
-            self.active += 1;
         }
     }
 
@@ -323,52 +291,23 @@ mod tests {
     }
 
     #[test]
-    fn agent_alone_reuses_workspace() {
+    fn a_resumed_session_is_kept_until_claude_exits() {
         let mut m = Model::default();
         m.open_in_new_workspace(1, "a");
-        m.set_agent(1, true, "a");
-        assert_eq!(ids(&m), [vec![1]]);
-        assert!(m.active_pane().unwrap().agent);
-    }
-
-    #[test]
-    fn agent_sharing_a_workspace_gets_its_own() {
-        let mut m = Model::default();
-        m.open_in_new_workspace(1, "a");
-        m.split_active(2);
-        m.split_active(3);
-        m.open_in_new_workspace(4, "b");
-        m.focus(2);
-        m.set_agent(2, true, "repo");
-        assert_eq!(ids(&m), [vec![1, 3], vec![2], vec![4]]);
-        assert_eq!(m.active_term(), Some(2));
-        assert_eq!(m.workspaces[1].label(), "repo");
-        // Repeated notifications while it runs do not add workspaces.
-        m.set_agent(2, true, "repo");
-        assert_eq!(m.workspaces.len(), 3);
-    }
-
-    #[test]
-    fn resumed_agent_stays_in_its_workspace() {
-        let mut m = Model::default();
-        m.open_in_new_workspace(1, "a");
-        m.split_active(2);
         let pane = m.pane_mut(1).unwrap();
         (pane.session, pane.resuming) = (Some("s1".into()), Some(Instant::now()));
         // The shell is still starting.
-        m.set_agent(1, false, "a");
-        m.pane_mut(1).unwrap().set_session(None, None);
+        pane.set_session(None, None);
         assert_eq!(m.pane_mut(1).unwrap().session.as_deref(), Some("s1"));
 
-        m.set_agent(1, true, "a");
+        m.pane_mut(1).unwrap().agent = true;
         m.pane_mut(1).unwrap().set_session(None, None);
-        assert_eq!(ids(&m), [vec![1, 2]]);
         assert_eq!(m.pane_mut(1).unwrap().session.as_deref(), Some("s1"));
         // /clear starts another session in the same process.
         m.pane_mut(1).unwrap().set_session(Some("s2".into()), None);
         assert_eq!(m.pane_mut(1).unwrap().session.as_deref(), Some("s2"));
 
-        m.set_agent(1, false, "a");
+        m.pane_mut(1).unwrap().agent = false;
         m.pane_mut(1).unwrap().set_session(None, None);
         assert_eq!(m.pane_mut(1).unwrap().session, None);
     }
@@ -385,29 +324,17 @@ mod tests {
         assert_eq!(m.attached_to("aaaa1111"), Some(1));
         assert_eq!(m.attached_to("bbbb2222"), None);
 
-        m.set_agent(1, true, "a");
         let pane = m.pane_mut(1).unwrap();
+        pane.agent = true;
         pane.session = Some("s1".into());
         pane.set_session(None, Some(review));
         assert_eq!((pane.session.as_deref(), pane.agent_label()), (None, "Review"), "it must not be resumed");
         pane.agent_name = Some("mine".into());
         assert_eq!(pane.agent_label(), "mine");
 
-        m.set_agent(1, false, "a");
+        m.pane_mut(1).unwrap().agent = false;
         m.pane_mut(1).unwrap().set_session(None, None);
         assert_eq!(m.attached_to("aaaa1111"), None);
-    }
-
-    #[test]
-    fn background_agent_does_not_steal_focus() {
-        let mut m = Model::default();
-        m.open_in_new_workspace(1, "a");
-        m.split_active(2);
-        m.open_in_new_workspace(3, "b");
-        m.set_agent(1, true, "a");
-        assert_eq!(m.active_term(), Some(3));
-        m.focus(2);
-        assert_eq!(m.active_term(), Some(2));
     }
 
     #[test]
@@ -421,10 +348,7 @@ mod tests {
         m.rename_workspace(ws, "  ");
         assert_eq!(m.workspaces[0].label(), "other");
 
-        m.set_agent(1, true, "");
         m.rename_agent(1, "reviewer");
-        m.set_agent(1, false, "");
-        m.set_agent(1, true, "");
         assert_eq!(m.active_pane().unwrap().agent_label(), "reviewer");
     }
 
