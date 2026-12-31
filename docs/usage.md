@@ -111,6 +111,12 @@ If Claude Code is running there, cabostty shows a warning first. Press ⌘W or c
 - **Font size**: ⌘+ and ⌘- change it for all terminals, and ⌘0 goes back to the size in the settings.
 - Japanese input methods work as usual. The text being composed is shown at the cursor.
 
+![Dragging selects a few words, a double-click selects a file name and a triple-click selects a line. ⌘C copies the line, ⌘V pastes it at the prompt, and Enter runs it.](media/select.en.webp)
+
+![Holding ⌘ underlines the link under the pointer, and ⌘click opens it in the browser.](media/link.en.webp)
+
+![⌘+ makes the text in the terminal larger, ⌘- makes it smaller, and ⌘0 goes back to the size in the settings.](media/font-size.en.webp)
+
 Some macOS-style editing keys are translated for the shell:
 
 | Key | Sends | Usual effect |
@@ -161,6 +167,8 @@ The settings have three tabs:
 - **Appearance**: font, font size, line height, padding, sidebar width and background transparency (0% is opaque; the file stores it as `background_opacity`). The font list shows the monospaced fonts installed on your Mac.
 - **Colors**: pick one of the themes, or open **Customize colors** to set each color, including the 16 ANSI colors. The themes are [Catppuccin Mocha](https://catppuccin.com/) (the default), Tokyo Night, Dracula, Nord, Gruvbox Dark, One Dark, Solarized Dark, Solarized Light and Catppuccin Latte.
 - **General**: the language (English or Japanese), whether to resume Claude Code sessions, the current version and the switch for automatic updates.
+
+![⌘, opens the settings over the terminal. Clicking a theme in the Colors tab changes the colors of the terminal and of the settings at once.](media/theme.en.webp)
 
 At the bottom, **Reset to defaults** restores the defaults, and **Open file** opens the configuration file in your default text editor.
 
