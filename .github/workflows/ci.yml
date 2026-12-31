@@ -37,10 +37,12 @@ jobs:
         id: check
         run: |
           build=false
-          # A version without a tag is about to be released: the release publishes the package built on main.
+          # The release publishes the package built on main, so build a version that has no tag yet.
+          # Also build the tagged commit itself, for a rerun after tagging.
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
           tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq ".[].ref | select(. == \"refs/tags/v$version\")")
-          if [ -z "$tag" ]; then build=true; fi
+          if [ -n "$tag" ]; then tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha); fi
+          if [ -z "$tag" ] || [ "$tagged" = "$GITHUB_SHA" ]; then build=true; fi
           if [ -n "$PR" ]; then
             files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, .previous_filename // empty')
             if [ "$UNTESTED" = true ] || grep -qE '^(\.github/workflows/ci\.yml$|scripts/)' <<< "$files"; then build=true; fi

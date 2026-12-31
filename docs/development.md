@@ -62,7 +62,7 @@ This writes `dist/cabostty.app` and a zip for the current architecture. CI build
 
 macOS runners are scarce, so the `build` job, which also runs the tests, is skipped unless one of these holds:
 
-- the version in `Cargo.toml` has no tag yet, so a release is coming, on `main` or in a pull request
+- the version in `Cargo.toml` has no tag yet, so a release is coming, or the tag is on this commit
 - the pull request is from a fork or from Renovate
 - the pull request changes `ci.yml` or `scripts/`
 
