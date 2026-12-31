@@ -417,6 +417,20 @@ impl App {
         self.rename = text.map(|text| Rename { target, text, started: false });
     }
 
+    /// Ends the rename if the sidebar no longer shows its target, because only the text field ends it otherwise.
+    fn cancel_stale_rename(&mut self, ctx: &egui::Context) {
+        let Some(rename) = &self.rename else { return };
+        let shown = match rename.target {
+            Target::Workspace(id) => self.model.workspaces.iter().any(|w| w.id == id),
+            Target::Pane(id) => self.model.agents().any(|(_, pane)| pane.id == id),
+        };
+        if !shown {
+            self.rename = None;
+            // The terminal gets the focus back in the next frame.
+            ctx.request_repaint();
+        }
+    }
+
     fn drain_events(&mut self, ctx: &egui::Context) {
         while let Ok((id, event)) = self.rx.try_recv() {
             match event {
@@ -913,6 +927,7 @@ impl App {
         // Decide this before the sidebar, so the Enter that confirms a name
         // does not reach the terminal in the same frame.
         let focused = self.rename.is_none();
+        self.cancel_stale_rename(ui.ctx());
         let title = self.model.workspaces.get(self.model.active).map_or_else(String::new, |ws| ws.label().to_owned());
         let fill = ui.visuals().panel_fill;
         view::title_bar(ui, &title, fill, self.style.colors.muted, |ui| self.update_button(ui));
@@ -1111,6 +1126,13 @@ mod tests {
             let command = format!("'{}' 600", self.home.0.join("claude").display());
             self.enter(&command);
             self.wait("claude started", |app| app.model.active_pane().unwrap().agent);
+        }
+
+        /// Kills what runs in the foreground of the active pane.
+        fn kill(&self) {
+            let id = self.app.model.active_term().unwrap();
+            let pid = self.app.sessions[&id].foreground_pid().unwrap();
+            assert!(std::process::Command::new("/bin/kill").args(["-9", &pid.to_string()]).status().unwrap().success());
         }
 
         fn click(&mut self, pos: Pos2) {
@@ -1317,6 +1339,53 @@ mod tests {
         // The shell runs this line in one piece only if nothing else arrives in the middle.
         h.frame(vec![Event::Text("echo one-$((40+2))".into())]);
         h.rename("name");
+        h.enter("-line");
+        h.wait("the line ran in one piece", |app| screen(app).contains("one-42-line"));
+    }
+
+    #[test]
+    fn renaming_ends_when_the_agent_exits() {
+        let mut h = Harness::new("rename-agent");
+        h.run_claude();
+        h.press(SHIFT_CMD, Key::R);
+        h.frame(vec![Event::Text("name".into())]);
+        assert!(h.app.rename.is_some());
+        h.kill();
+        h.wait("claude stopped", |app| !app.model.active_pane().unwrap().agent);
+        assert!(h.app.rename.is_none());
+        assert_eq!(h.app.model.active_pane().unwrap().agent_name, None, "the rename is canceled");
+
+        h.enter("echo typed-$((40+2))");
+        h.wait("the terminal gets input", |app| screen(app).contains("typed-42"));
+        h.press(CMD, Key::T);
+        assert_eq!(h.ids(), [[1], [2]]);
+    }
+
+    #[test]
+    fn renaming_ends_when_the_last_shell_of_the_workspace_exits() {
+        let mut h = Harness::new("rename-workspace");
+        h.press(CMD, Key::T);
+        h.wait_for_shell();
+        h.press(CMD, Key::R);
+        assert!(h.app.rename.is_some());
+        h.kill();
+        h.wait("the workspace closed", |app| app.model.workspaces.len() == 1);
+        assert!(h.app.rename.is_none());
+
+        h.wait_for_shell();
+        h.press(CMD, Key::T);
+        assert_eq!(h.ids(), [[1], [3]]);
+    }
+
+    #[test]
+    fn enter_does_not_reach_the_terminal_when_the_renamed_item_disappears() {
+        let mut h = Harness::new("rename-enter");
+        h.wait_for_shell();
+        h.frame(vec![Event::Text("echo one-$((40+2))".into())]);
+        h.press(CMD, Key::T);
+        h.press(CMD, Key::R);
+        h.app.close(2);
+        h.enter("name");
         h.enter("-line");
         h.wait("the line ran in one piece", |app| screen(app).contains("one-42-line"));
     }
