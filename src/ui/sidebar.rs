@@ -1,11 +1,11 @@
 //! The sidebar: workspaces, and the agents running in them.
 
 use eframe::egui::text::{CCursor, CCursorRange};
-use eframe::egui::{self, Color32, Key, RichText, Sense, Ui, vec2};
+use eframe::egui::{self, Color32, Key, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 use crate::app::command::{Command, Target};
 use crate::i18n::t;
-use crate::model::{Model, Status, Workspace};
+use crate::model::{Model, Place, Status, Workspace};
 use crate::style::Colors;
 
 /// A name being typed in the sidebar.
@@ -65,6 +65,7 @@ impl<'a> Sidebar<'a> {
                 self.workspace_agents(ui, ws);
             }
             self.agents(ui);
+            self.others(ui);
         });
         self.commands
     }
@@ -75,7 +76,7 @@ impl<'a> Sidebar<'a> {
             return;
         }
         let name = RichText::new(ws.label()).strong();
-        let r = row(ui, index == self.model.active, None, name, None);
+        let r = row(ui, index == self.model.active, None, name, None, Sense::click());
         let close = self.close_button(ui, r.rect, target);
         let r = r.on_hover_text(t!("sidebar.rename_workspace"));
         if close {
@@ -99,7 +100,7 @@ impl<'a> Sidebar<'a> {
             let name = RichText::new(text).small().color(self.colors.muted);
             let r = ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                row(ui, false, Some(dot), name, None)
+                row(ui, false, Some((Mark::Dot, dot)), name, None, Sense::click())
             });
             if r.inner.clicked() {
                 self.commands.push(Command::Focus(pane.id));
@@ -125,7 +126,8 @@ impl<'a> Sidebar<'a> {
             let (dot, status) = status_look(pane.status, self.colors);
             let detail = [status, &pane.title].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
             let name = RichText::new(pane.agent_name.as_deref().unwrap_or(ws.label()));
-            let r = row(ui, active == Some(pane.id), Some(dot), name, Some((&detail, self.colors.muted)))
+            let (mark, detail) = (Some((Mark::Dot, dot)), Some((detail.as_str(), self.colors.muted)));
+            let r = row(ui, active == Some(pane.id), mark, name, detail, Sense::click())
                 .on_hover_text(t!("sidebar.rename_agent"));
             if r.clicked() {
                 self.commands.push(Command::Focus(pane.id));
@@ -133,6 +135,33 @@ impl<'a> Sidebar<'a> {
             if r.double_clicked() {
                 self.commands.push(Command::StartRename(target));
             }
+        }
+    }
+
+    /// Lists every Claude Code that runs outside our panes, below a heading that collapses the list.
+    fn others(&mut self, ui: &mut Ui) {
+        let others = &self.model.others;
+        if others.is_empty() {
+            return;
+        }
+        let collapsed = self.model.others_collapsed;
+        ui.add_space(14.0);
+        if collapsible_heading(ui, &t!("sidebar.other_agents", count = others.len()), collapsed, self.colors) {
+            self.commands.push(Command::ToggleOthers);
+        }
+        if collapsed {
+            return;
+        }
+        ui.add_space(4.0);
+        for agent in others {
+            let (color, status) = status_look(agent.status, self.colors);
+            let (mark, place) = match agent.place {
+                Place::Background => (Mark::Background, t!("agent.background")),
+                Place::Terminal => (Mark::Terminal, t!("agent.terminal")),
+            };
+            let detail = [status, place].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+            let detail = Some((detail.as_str(), self.colors.muted));
+            row(ui, false, Some((mark, color)), RichText::new(&agent.label), detail, Sense::hover());
         }
     }
 
@@ -192,24 +221,81 @@ fn status_look(status: Option<Status>, colors: &Colors) -> (Color32, &'static st
     }
 }
 
-/// One sidebar row, with a colored dot before the name if given. Long text is truncated.
+/// What stands before the name of an agent. The shapes differ, so that the color is free for the status.
+#[derive(Clone, Copy)]
+enum Mark {
+    /// In one of our panes.
+    Dot,
+    /// Two stacked sheets.
+    Background,
+    /// A window with a prompt.
+    Terminal,
+}
+
+impl Mark {
+    fn paint(self, painter: &Painter, center: Pos2, color: Color32) {
+        let stroke = Stroke::new(1.2, color);
+        let at = |x: f32, y: f32| center + vec2(x, y);
+        match self {
+            Self::Dot => {
+                painter.circle_filled(center, 3.5, color);
+            }
+            Self::Background => {
+                painter.rect_filled(Rect::from_min_max(at(-5.0, -1.5), at(2.0, 4.5)), 1.0, color);
+                painter.add(Shape::line(vec![at(-2.5, -4.0), at(4.5, -4.0), at(4.5, 2.0)], stroke));
+            }
+            Self::Terminal => {
+                let window = Rect::from_min_max(at(-5.5, -4.5), at(5.5, 4.5));
+                painter.rect_stroke(window, 1.5, stroke, egui::StrokeKind::Inside);
+                painter.add(Shape::line(vec![at(-2.5, -2.0), at(-0.5, 0.0), at(-2.5, 2.0)], stroke));
+                painter.line_segment([at(0.5, 2.0), at(3.0, 2.0)], stroke);
+            }
+        }
+    }
+}
+
+/// A heading with a triangle that points down while its list shows. Returns true when it is clicked.
+fn collapsible_heading(ui: &mut Ui, text: &str, collapsed: bool, colors: &Colors) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::click());
+    let color = if response.hovered() { colors.foreground } else { colors.muted };
+    let c = pos2(rect.left() + 4.0, rect.center().y);
+    let triangle = if collapsed {
+        [c + vec2(-2.0, -3.5), c + vec2(2.5, 0.0), c + vec2(-2.0, 3.5)]
+    } else {
+        [c + vec2(-3.5, -2.0), c + vec2(3.5, -2.0), c + vec2(0.0, 2.5)]
+    };
+    ui.painter().add(Shape::convex_polygon(triangle.into(), color, Stroke::NONE));
+    let label = egui::Label::new(RichText::new(text).color(color).small()).truncate().selectable(false);
+    let text_rect = rect.with_min_x(rect.left() + 12.0);
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
+        |ui| {
+            ui.add(label);
+        },
+    );
+    response.clicked()
+}
+
+/// One sidebar row, with a colored mark before the name if given. Long text is truncated.
+/// It lights up under the pointer only if it senses clicks.
 fn row(
     ui: &mut Ui,
     active: bool,
-    dot: Option<Color32>,
+    mark: Option<(Mark, Color32)>,
     name: RichText,
     detail: Option<(&str, Color32)>,
+    sense: Sense,
 ) -> egui::Response {
     let detail = detail.filter(|(d, _)| !d.is_empty());
     let height = if detail.is_some() { 36.0 } else { 22.0 };
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-    if active || response.hovered() {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), sense);
+    if active || (response.hovered() && sense.senses_click()) {
         let alpha = if active { 28 } else { 12 };
         ui.painter().rect_filled(rect, 4.0, ui.visuals().text_color().gamma_multiply_u8(alpha));
     }
     let mut inner = rect.shrink2(vec2(6.0, 2.0));
-    if let Some(color) = dot {
-        ui.painter().circle_filled(inner.left_top() + vec2(4.0, 9.0), 3.5, color);
+    if let Some((mark, color)) = mark {
+        mark.paint(ui.painter(), inner.left_top() + vec2(4.0, 9.0), color);
         inner.min.x += 14.0;
     }
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {

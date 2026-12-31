@@ -47,6 +47,7 @@ impl App {
             State::default()
         });
         self.zoom = state.zoom;
+        self.model.others_collapsed = state.others_collapsed;
         let mut active = None;
         for (i, saved) in state.workspaces.into_iter().enumerate() {
             let mut opened = Vec::new();

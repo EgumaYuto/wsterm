@@ -4,7 +4,7 @@ use std::ffi::{CStr, c_void};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::model::Status;
+use crate::model::{OtherAgent, Place, Status};
 
 /// Returns the executable path followed by argv.
 pub fn argv(pid: i32) -> Option<Vec<String>> {
@@ -47,6 +47,13 @@ pub fn is_claude(cmd: &[String]) -> bool {
     if is(0) || is(1) {
         return true;
     }
+    // The native version runs from ~/.local/share/claude/versions/<version>, and background sessions
+    // put a title such as "claude bg-spare" in argv[0].
+    if cmd.first().is_some_and(|e| e.contains("/claude/versions/"))
+        || cmd.get(1).is_some_and(|a| a.starts_with("claude "))
+    {
+        return true;
+    }
     // npm version: node /path/to/claude or node .../claude-code/cli.js
     cmd.first().is_some_and(|e| matches!(base(e), "node" | "bun"))
         && (is(2) || cmd.get(2).is_some_and(|a| a.contains("/claude-code/")))
@@ -58,19 +65,119 @@ pub fn claude_dir() -> Option<PathBuf> {
     dir.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".claude")))
 }
 
+/// What Claude Code tells about one of its processes in sessions/<pid>.json.
+/// The format is not documented, so anything can be missing.
+#[derive(Debug, Default)]
+pub struct ClaudeSession {
+    pub pid: i32,
+    pub id: Option<String>,
+    pub status: Option<Status>,
+    /// Short ID of a background session, for `claude attach`.
+    job: Option<String>,
+    name: Option<String>,
+    cwd: Option<PathBuf>,
+    place: Option<Place>,
+    /// A background session that no terminal shows.
+    unwatched: bool,
+    /// When the session started, in milliseconds since 1970.
+    started: Option<u64>,
+}
+
+impl ClaudeSession {
+    fn read(claude_dir: &Path, pid: i32) -> Option<Self> {
+        let text = fs::read(claude_dir.join(format!("sessions/{pid}.json"))).ok()?;
+        let info: serde_json::Value = serde_json::from_slice(&text).ok()?;
+        let text = |key| info.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+        let job = text("jobId").map(str::to_owned);
+        Some(Self {
+            pid,
+            id: text("sessionId").filter(|id| is_session_id(id)).map(str::to_owned),
+            status: match text("status") {
+                Some("busy") => Some(Status::Working),
+                Some("waiting") => Some(Status::Waiting),
+                Some("idle") => Some(Status::Idle),
+                _ => None,
+            },
+            place: match text("kind") {
+                Some("bg") => Some(Place::Background),
+                Some("interactive") => Some(Place::Terminal),
+                // Only background sessions have a job.
+                _ => job.is_some().then_some(Place::Background),
+            },
+            job,
+            name: text("name").map(str::to_owned),
+            cwd: text("cwd").map(PathBuf::from),
+            unwatched: info.get("unwatched").and_then(|v| v.as_bool()).unwrap_or_default(),
+            started: info.get("startedAt").and_then(|v| v.as_u64()),
+        })
+    }
+
+    /// Whether the process that wrote the file still runs. Its `pid` may belong to another one by now.
+    fn is_running(&self) -> bool {
+        // Tolerates small corrections of the clock.
+        const MARGIN: u64 = 60_000;
+        argv(self.pid).is_some_and(|argv| is_claude(&argv))
+            && self.started.zip(info(self.pid)).is_none_or(|(at, process)| process.started <= at + MARGIN)
+    }
+
+    /// How to list the session if it is in none of our panes.
+    pub fn describe(&self) -> OtherAgent {
+        let dir = || self.cwd.clone().or_else(|| cwd(self.pid)).map(|dir| auto_name(&dir));
+        OtherAgent {
+            label: self.name.clone().or_else(dir).unwrap_or_else(|| "Claude".into()),
+            status: self.status,
+            place: self.place.unwrap_or(Place::Terminal),
+        }
+    }
+}
+
 /// Session that the Claude Code process `pid` has open now, and what it is doing.
-/// Claude Code describes each running process in sessions/<pid>.json.
 pub fn session_in(claude_dir: &Path, pid: i32) -> Option<(String, Option<Status>)> {
-    let text = fs::read(claude_dir.join(format!("sessions/{pid}.json"))).ok()?;
-    let info: serde_json::Value = serde_json::from_slice(&text).ok()?;
-    let id = info.get("sessionId")?.as_str()?;
-    let status = match info.get("status").and_then(|s| s.as_str()) {
-        Some("busy") => Some(Status::Working),
-        Some("waiting") => Some(Status::Waiting),
-        Some("idle") => Some(Status::Idle),
+    let session = ClaudeSession::read(claude_dir, pid)?;
+    Some((session.id?, session.status))
+}
+
+/// All running sessions, oldest first.
+pub fn sessions_in(claude_dir: &Path) -> Vec<ClaudeSession> {
+    let files = fs::read_dir(claude_dir.join("sessions")).into_iter().flatten().flatten();
+    let pids = files.filter_map(|file| file.file_name().to_str()?.strip_suffix(".json")?.parse().ok());
+    let sessions = pids.filter_map(|pid| ClaudeSession::read(claude_dir, pid)).filter(ClaudeSession::is_running);
+    let mut sessions: Vec<_> = sessions.collect();
+    sessions.sort_by_key(|s| (s.started, s.pid));
+    sessions
+}
+
+/// The background session that a Claude Code with these arguments and this terminal title shows, if any.
+/// `claude attach` and `claude agents` show sessions of other processes and have no file of their own.
+pub fn attached<'a>(sessions: &'a [ClaudeSession], argv: &[String], title: &str) -> Option<&'a ClaudeSession> {
+    // The title can start with a symbol for the status.
+    let title = match title.split_once(' ') {
+        Some((symbol, rest)) if !symbol.contains(char::is_alphanumeric) => rest,
+        _ => title,
+    };
+    // Skip the executable and the program name.
+    let mut args = argv.iter().skip(2).map(String::as_str).skip_while(|&a| a != "attach" && a != "agents");
+    let target = match args.next()? {
+        "attach" => Some(args.find(|a| !a.starts_with('-'))?.trim()),
         _ => None,
     };
-    is_session_id(id).then(|| (id.to_owned(), status))
+    let background = || sessions.iter().filter(|s| s.place == Some(Place::Background));
+    let has_id = |s: &&ClaudeSession| target.is_some() && (s.job.as_deref() == target || s.id.as_deref() == target);
+    if let Some(session) = background().find(has_id) {
+        return Some(session);
+    }
+    // `claude attach` also takes a part of the name. The list of `claude agents` shows no session until
+    // the user opens one, which puts its name in the title.
+    let part = target.map(str::to_lowercase);
+    let matches = |s: &&ClaudeSession| {
+        s.name.as_deref().is_some_and(|name| match &part {
+            Some(part) => name.to_lowercase().contains(part),
+            None => name == title,
+        })
+    };
+    background()
+        .filter(matches)
+        .min_by_key(|s| (s.unwatched, s.name.as_deref() != Some(title), s.name.as_deref() != target))
 }
 
 /// The ID goes into a shell command, so accept nothing but a UUID.
@@ -88,6 +195,27 @@ pub fn resume_command_in(claude_dir: &Path, id: &str) -> Option<String> {
     let mut projects = fs::read_dir(claude_dir.join("projects")).into_iter().flatten().flatten();
     let has_messages = projects.any(|dir| dir.path().join(&file).is_file());
     Some(if has_messages { format!("claude --resume {id}") } else { "claude".into() })
+}
+
+/// Facts about a process that do not change while it runs.
+pub struct Info {
+    /// Device number of its terminal.
+    pub tty: u32,
+    /// In milliseconds since 1970.
+    started: u64,
+}
+
+pub fn info(pid: i32) -> Option<Info> {
+    // SAFETY: the output buffer has the size of its type and is read only on success.
+    unsafe {
+        let mut info: libc::proc_bsdinfo = std::mem::zeroed();
+        let size = size_of_val(&info) as i32;
+        let ptr = (&raw mut info).cast::<c_void>();
+        if libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, ptr, size) != size {
+            return None;
+        }
+        Some(Info { tty: info.e_tdev, started: info.pbi_start_tvsec * 1000 })
+    }
 }
 
 pub fn cwd(pid: i32) -> Option<PathBuf> {
@@ -147,6 +275,9 @@ mod tests {
         assert!(is_claude(&cmd("/usr/bin/node node /usr/local/bin/claude")));
         assert!(!is_claude(&cmd("/usr/bin/vim vim claude")));
         assert!(!is_claude(&cmd("/bin/zsh -zsh")));
+        let native = "/Users/me/.local/share/claude/versions/2.1.0";
+        assert!(is_claude(&[native.into(), native.into(), "agents".into()]));
+        assert!(is_claude(&["/opt/x/2.1.0".into(), "claude bg-spare".into(), "--bg-spare".into()]));
     }
 
     #[test]
@@ -165,6 +296,102 @@ mod tests {
         fs::write(dir.join(format!("projects/-tmp/{id}.jsonl")), "{}").unwrap();
         assert_eq!(resume_command_in(&dir, id).unwrap(), format!("claude --resume {id}"));
         assert_eq!(resume_command_in(&dir, "$(date)"), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn background(job: &str, name: &str, unwatched: bool) -> ClaudeSession {
+        let (job, name) = (Some(job.to_owned()), Some(name.to_owned()));
+        let id = Some("ed5aef47-9f7a-41b7-b774-429fb6d361e3".to_owned());
+        ClaudeSession { id, job, name, unwatched, place: Some(Place::Background), ..Default::default() }
+    }
+
+    #[test]
+    fn finds_the_attached_session() {
+        let mut sessions = vec![
+            background("aaaa1111", "Fix login", true),
+            background("bbbb2222", "Fix login page", false),
+            background("cccc3333", "Review", true),
+        ];
+        sessions[2].id = Some("cccc3333-9f7a-41b7-b774-429fb6d361e3".into());
+        let job = |argv: &[&str], title: &str| {
+            let argv: Vec<_> = argv.iter().map(|&a| a.to_owned()).collect();
+            attached(&sessions, &argv, title).map(|s| s.job.clone().unwrap())
+        };
+        let attach = |target| job(&["/bin/claude", "claude", "attach", target], "");
+        assert_eq!(attach("aaaa1111").as_deref(), Some("aaaa1111"));
+        assert_eq!(attach("cccc3333-9f7a-41b7-b774-429fb6d361e3").as_deref(), Some("cccc3333"));
+        assert_eq!(attach("rEv").as_deref(), Some("cccc3333"));
+        assert_eq!(attach("fix").as_deref(), Some("bbbb2222"), "the one that a terminal shows");
+        assert_eq!(attach("other"), None);
+        assert_eq!(
+            job(&["/usr/bin/node", "node", "/bin/claude", "attach", "cccc3333"], "").as_deref(),
+            Some("cccc3333")
+        );
+
+        let agents = |title| job(&["/bin/claude", "claude", "agents"], title);
+        assert_eq!(agents("Review").as_deref(), Some("cccc3333"));
+        assert_eq!(agents("✳ Fix login").as_deref(), Some("aaaa1111"));
+        assert_eq!(agents("3 awaiting input · claude agents"), None);
+        assert_eq!(job(&["/bin/claude", "claude"], "Review"), None, "a session of its own");
+        assert_eq!(job(&["/bin/claude", "claude", "attach"], "Review"), None);
+    }
+
+    #[test]
+    fn reads_session_files_with_anything_missing() {
+        let dir = std::env::temp_dir().join(format!("cabostty-describe-{}", std::process::id()));
+        fs::create_dir_all(dir.join("sessions")).unwrap();
+        let describe = |json: &str| {
+            fs::write(dir.join("sessions/7.json"), json).unwrap();
+            // A process that does not exist, so that its directory is unknown too.
+            ClaudeSession::read(&dir, 7).map(|s| ClaudeSession { pid: -1, ..s }.describe())
+        };
+        let other = |label: &str, status, place| Some(OtherAgent { label: label.into(), status, place });
+        use Place::{Background, Terminal};
+        assert_eq!(
+            describe(r#"{"name":"a","kind":"bg","status":"waiting","new":[1]}"#),
+            other("a", Some(Status::Waiting), Background)
+        );
+        assert_eq!(
+            describe(r#"{"cwd":"/nonexistent/dir","kind":"interactive","status":"idle"}"#),
+            other("dir", Some(Status::Idle), Terminal)
+        );
+        assert_eq!(describe(r#"{"name":" ","kind":"new","status":"new"}"#), other("Claude", None, Terminal));
+        assert_eq!(describe(r#"{"name":1,"jobId":"x","status":{}}"#), other("Claude", None, Background));
+        assert_eq!(describe("[]"), other("Claude", None, Terminal));
+        assert_eq!(describe("{oops"), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn lists_only_sessions_that_still_run() {
+        let dir = std::env::temp_dir().join(format!("cabostty-running-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert!(sessions_in(&dir).is_empty(), "no directory");
+        fs::create_dir_all(dir.join("sessions")).unwrap();
+        // Symlink instead of copying: macOS kills copied system binaries.
+        std::os::unix::fs::symlink("/bin/sleep", dir.join("claude")).unwrap();
+        let mut run: Vec<_> = [dir.join("claude"), dir.join("claude"), dir.join("claude"), "/bin/sleep".into()]
+            .iter()
+            .map(|program| std::process::Command::new(program).arg("600").spawn().unwrap())
+            .collect();
+        let write = |pid: u32, json: &str| fs::write(dir.join(format!("sessions/{pid}.json")), json).unwrap();
+        let pids: Vec<_> = run.iter().map(|child| child.id()).collect();
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+        write(pids[0], &format!(r#"{{"startedAt":{}}}"#, now + 1));
+        write(pids[1], &format!(r#"{{"startedAt":{now}}}"#));
+        write(pids[2], r#"{"startedAt":1000}"#);
+        write(pids[3], "{}");
+        fs::write(dir.join("sessions/x.json"), "{}").unwrap();
+        fs::write(dir.join("sessions/1.key"), "{}").unwrap();
+        let listed = || sessions_in(&dir).iter().map(|s| s.pid as u32).collect::<Vec<_>>();
+        assert_eq!(listed(), [pids[1], pids[0]], "neither older than its process nor of another program");
+        write(pids[1], "{oops");
+        assert_eq!(listed(), [pids[0]]);
+        for child in &mut run {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert!(listed().is_empty(), "the processes ended");
         fs::remove_dir_all(dir).unwrap();
     }
 

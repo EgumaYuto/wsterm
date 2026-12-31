@@ -52,7 +52,16 @@ The "Agents" list in the sidebar shows every running Claude Code by its workspac
 
 The status comes from the files Claude Code keeps in `~/.claude/sessions`. It is left out if Claude Code does not record one.
 
-Click an agent to jump to it. cabostty recognizes the native `claude` binary and the npm version run through `node` or `bun`. It reads only the process arguments: it adds no hooks and changes no Claude Code settings.
+Click an agent to jump to it. cabostty recognizes the native `claude` binary and the npm version run through `node` or `bun`. It adds no hooks and changes no Claude Code settings.
+
+Claude Code that runs outside cabostty is listed below that, under "Other agents" with their number. Each entry shows the session's name, or its repository or directory if it has none, then the status and where it runs. The icon has the color of the status, and its shape tells the two kinds apart:
+
+- **Background** (two stacked sheets): started with `claude --bg`, for example.
+- **Another terminal** (a window with a prompt): runs in another terminal app.
+
+Click the heading to collapse the list or show it again. Clicking an entry does nothing. While a pane shows a background session, through `claude attach` or `claude agents`, that session is not listed here. The heading is hidden when there is nothing to list.
+
+To find all this, cabostty reads the arguments, working directory, terminal and start time of processes, and the files in `~/.claude/sessions` (or in `sessions` under `CLAUDE_CONFIG_DIR`). It uses the ID, name, directory, kind, status and start time of each session, and only reads these files.
 
 Some keys behave differently to suit Claude Code:
 
@@ -129,6 +138,7 @@ When you quit and open cabostty again, it restores:
 - workspace names and agent names you set
 - each pane's working directory (if a directory no longer exists, its closest existing parent)
 - the font size set with ⌘+ / ⌘-
+- whether the list of other agents is collapsed
 - the Claude Code sessions that were running, each in its own pane
 
 The shells themselves start fresh. Screen contents and scrollback are not kept.
@@ -213,6 +223,6 @@ To turn automatic updates off, uncheck the switch in the **General** tab, or set
 | "Font not found" | Check the font family name, or pick a font in the settings |
 | Workspaces were not restored | Another copy of cabostty may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken`. If the error says that it could not be read, fix its permissions and restart cabostty |
 | A Claude Code session was not resumed | Run `claude --resume` in the pane and pick it from the list. Sessions that ran in cabostty 0.1.5 or earlier were not recorded |
-| A Claude Code pane does not show as an agent | cabostty looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized |
+| A Claude Code pane does not show as an agent | cabostty looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized. It is not listed under "Other agents" either |
 
 Error messages appear above the terminal. Click one to dismiss it. Errors about the configuration file or the font stay until you fix the cause.

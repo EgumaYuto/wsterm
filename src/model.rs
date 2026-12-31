@@ -18,6 +18,23 @@ pub enum Status {
     Idle,
 }
 
+/// Where a Claude Code runs that is in none of our panes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Place {
+    /// In the background, as with `claude --bg`.
+    Background,
+    /// In another terminal app.
+    Terminal,
+}
+
+/// A Claude Code that runs outside our panes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OtherAgent {
+    pub label: String,
+    pub status: Option<Status>,
+    pub place: Place,
+}
+
 /// One terminal. The panes of a workspace are shown side by side.
 #[derive(Debug, Clone)]
 pub struct Pane {
@@ -93,6 +110,10 @@ impl Workspace {
 pub struct Model {
     pub workspaces: Vec<Workspace>,
     pub active: usize,
+    /// Agents that run outside our panes.
+    pub others: Vec<OtherAgent>,
+    /// The user hid the list of the other agents.
+    pub others_collapsed: bool,
     next_ws: WsId,
 }
 

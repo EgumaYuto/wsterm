@@ -260,6 +260,8 @@ impl App {
 
     /// Checks foreground processes to track Claude Code starting and stopping, and to update workspace names.
     fn poll_processes(&mut self) {
+        // What the panes show: IDs of their own sessions, and arguments and titles to find attached ones.
+        let (mut ids, mut shown) = (Vec::new(), Vec::new());
         for (&id, session) in &self.sessions {
             let Some(pid) = session.foreground_pid() else { continue };
             // This fails for root processes and during process switches. Keep the previous state.
@@ -272,7 +274,11 @@ impl App {
                 let claude = self.paths.claude.as_deref().filter(|_| agent);
                 let session = claude.and_then(|dir| process::session_in(dir, pid));
                 pane.status = session.as_ref().and_then(|s| s.1);
+                ids.extend(session.as_ref().map(|s| s.0.clone()));
                 pane.set_session(session.map(|s| s.0));
+                if agent {
+                    shown.push((argv, pane.title.clone()));
+                }
             }
             if let Some(name) = name {
                 self.model.set_auto_name(id, name);
@@ -281,6 +287,19 @@ impl App {
                 pane.cwd = cwd;
             }
         }
+        self.find_other_agents(&ids, &shown);
+    }
+
+    /// Lists every running Claude Code that no pane shows.
+    fn find_other_agents(&mut self, ids: &[String], shown: &[(Vec<String>, String)]) {
+        let running = self.paths.claude.as_deref().map(process::sessions_in).unwrap_or_default();
+        let attached: Vec<_> =
+            shown.iter().filter_map(|(argv, title)| process::attached(&running, argv, title)).map(|s| s.pid).collect();
+        let in_pane = |pid| process::info(pid).is_some_and(|p| self.sessions.values().any(|s| s.tty == Some(p.tty)));
+        let others = running.iter().filter(|s| {
+            !attached.contains(&s.pid) && !s.id.as_ref().is_some_and(|id| ids.contains(id)) && !in_pane(s.pid)
+        });
+        self.model.others = others.map(|s| s.describe()).collect();
     }
 
     /// The one place that runs commands.
@@ -316,6 +335,7 @@ impl App {
             Command::Focus(id) => self.model.focus(id),
             Command::CycleWorkspace(step) => self.model.cycle(step),
             Command::CyclePane(step) => self.model.cycle_pane(step),
+            Command::ToggleOthers => self.model.others_collapsed = !self.model.others_collapsed,
             Command::SetWidths(widths) => {
                 for (id, width) in widths {
                     if let Some(pane) = self.model.pane_mut(id) {
@@ -896,6 +916,131 @@ mod tests {
         h.enter("other");
         assert!(h.app.rename.is_none());
         assert_eq!(h.app.model.active_pane().unwrap().agent_name.as_deref(), Some("other"));
+    }
+
+    /// Runs something that looks like Claude Code outside cabostty. Ends with the test.
+    struct Outside(std::process::Child);
+
+    impl Outside {
+        /// `session` is JSON without the braces.
+        fn new(h: &Harness, session: &str) -> Self {
+            let program = h.home.0.join("outside/claude");
+            if !program.exists() {
+                std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+                std::os::unix::fs::symlink("/bin/sleep", &program).unwrap();
+            }
+            let child = std::process::Command::new(program).arg("600").spawn().unwrap();
+            h.write_session(child.id() as i32, session);
+            Self(child)
+        }
+    }
+
+    impl Drop for Outside {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    impl Harness {
+        fn write_session(&self, pid: i32, session: &str) {
+            let dir = self.home.0.join(".claude/sessions");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("{pid}.json")), format!("{{{session}}}")).unwrap();
+        }
+
+        /// Names of the agents outside cabostty.
+        fn others(&self) -> Vec<&str> {
+            self.app.model.others.iter().map(|o| o.label.as_str()).collect()
+        }
+
+        fn shows(&self, text: &str) -> bool {
+            self.texts.iter().any(|(t, _)| t == text)
+        }
+    }
+
+    #[test]
+    fn sidebar_lists_agents_outside_cabostty() {
+        let mut h = Harness::new("others");
+        h.poll();
+        assert_eq!(h.others(), [""; 0], "there is no directory");
+        let heading = |count: usize| t!("sidebar.other_agents", count = count);
+        assert!(!h.shows(&heading(0)));
+
+        let first =
+            Outside::new(&h, r#""name":"in background","kind":"bg","status":"idle","startedAt":99999999999998"#);
+        let second = Outside::new(&h, r#""cwd":"/nonexistent/dir","kind":"interactive","startedAt":99999999999999"#);
+        h.write_session(i32::MAX, r#""name":"ended""#);
+        h.write_session(std::process::id() as i32, r#""name":"another program""#);
+        h.poll();
+        assert_eq!(h.others(), ["in background", "dir"]);
+        assert_eq!(h.app.error, None);
+        let detail = format!("{} · {}", t!("agent.idle"), t!("agent.background"));
+        for text in [&heading(2), "in background", &detail, "dir", t!("agent.terminal")] {
+            assert!(h.shows(text), "{text} is not in {:?}", h.texts);
+        }
+        h.click_text("dir");
+        assert_eq!(h.ids(), [[1]], "a click on a row does nothing");
+
+        h.click_text(&heading(2));
+        h.frame(vec![]);
+        assert!(h.shows(&heading(2)) && !h.shows("dir"), "collapsed");
+        let mut h = h.restart();
+        h.poll();
+        assert!(h.shows(&heading(2)) && !h.shows("dir"), "still collapsed after a restart");
+        h.click_text(&heading(2));
+        h.frame(vec![]);
+        assert!(h.shows("dir"));
+
+        drop((first, second));
+        h.poll();
+        assert_eq!(h.others(), [""; 0]);
+        assert!(!h.shows(&heading(2)) && !h.shows(&heading(0)), "nothing is left to list");
+    }
+
+    #[test]
+    fn an_agent_in_a_pane_is_not_listed_as_another_one() {
+        let mut h = Harness::new("others-own");
+        h.run_claude();
+        let id = r#""sessionId":"ed5aef47-9f7a-41b7-b774-429fb6d361e3""#;
+        let pid = h.app.sessions[&1].foreground_pid().unwrap();
+        h.write_session(pid, &format!(r#"{id},"name":"own","kind":"interactive","status":"busy""#));
+        h.poll();
+        assert_eq!(h.app.model.active_pane().unwrap().status, Some(crate::model::Status::Working));
+        assert_eq!(h.others(), [""; 0]);
+        // It still runs when it is suspended, but not in another terminal.
+        h.app.model.pane_mut(1).unwrap().agent = false;
+        h.app.find_other_agents(&[], &[]);
+        assert_eq!(h.others(), [""; 0]);
+
+        let _same = Outside::new(&h, &format!(r#"{id},"name":"same session""#));
+        let _other = Outside::new(&h, r#""name":"other""#);
+        h.poll();
+        assert_eq!(h.others(), ["other"]);
+    }
+
+    #[test]
+    fn an_attached_session_is_not_listed_as_another_one() {
+        let mut h = Harness::new("others-attached");
+        let _first = Outside::new(&h, r#""jobId":"aaaa1111","name":"Fix login","kind":"bg""#);
+        let _second = Outside::new(&h, r#""jobId":"bbbb2222","name":"Review","kind":"bg""#);
+        h.poll();
+        assert_eq!(h.others().len(), 2);
+
+        // A shell takes any arguments, so it can stand in for Claude Code.
+        std::os::unix::fs::symlink("/bin/zsh", h.home.0.join("claude")).unwrap();
+        let claude = h.home.0.join("claude").display().to_string();
+        h.wait_for_shell();
+        h.enter(&format!("'{claude}' -c 'sleep 600; :' x attach aaaa1111"));
+        h.wait("claude attach started", |app| app.model.active_pane().unwrap().agent);
+        assert_eq!(h.others(), ["Review"]);
+
+        // `claude agents` puts the name of the session that the user opened in the title.
+        h.press(CMD, Key::T);
+        h.wait_for_shell();
+        h.enter(&format!("'{claude}' -c 'printf \"\\e]0;Review\\a\"; sleep 600; :' x agents"));
+        h.wait("claude agents opened the session", |app| app.model.others.is_empty());
+        assert_eq!(h.app.model.agents().count(), 2);
     }
 
     #[test]
