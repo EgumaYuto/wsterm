@@ -26,8 +26,10 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/view.rs`: grid rendering, keyboard, IME and mouse handling
 - `src/link.rs`: finds URLs and OSC 8 links in the terminal
 - `src/input.rs`: converts keys and pasted text to bytes
-- `src/command.rs`: actions of the user as `Command`, and the shortcuts for them
-- `src/app.rs`: sidebar, panes, running commands, renaming and process polling (every 700 ms)
+- `src/app/command.rs`: actions of the user as `Command`, and the shortcuts for them
+- `src/app/config.rs`: reads, applies and saves the configuration, and shows the settings window
+- `src/ui/theme.rs`: colors of egui widgets from the configured ones
+- `src/app/mod.rs`: sidebar, panes, running commands, renaming and process polling (every 700 ms)
 
 `scripts/licenses.py` collects the licenses of all libraries into the app. If it fails after a dependency
 change, see [licenses/README.md](../licenses/README.md).

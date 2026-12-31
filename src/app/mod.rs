@@ -1,5 +1,8 @@
 //! The whole window: sidebar and panes. Runs the commands.
 
+mod command;
+mod config;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -10,22 +13,18 @@ use alacritty_terminal::vte::ansi::Rgb;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, Color32, Key, RichText, Sense, Ui, vec2};
 
-use crate::command::{self, Command, Target};
-use crate::i18n::{self, t};
+use self::command::{Command, Target};
+use self::config::Config;
+use crate::i18n::t;
 use crate::model::{Model, Status, TermId, Workspace};
 use crate::process;
 use crate::session::{Session, Size};
-use crate::settings::{self, Settings};
 use crate::state::{State, Store};
-use crate::style::{self, Style};
+use crate::style;
 use crate::update::{self, Update, Updater};
 use crate::view::{self, TermView};
 
 const POLL: Duration = Duration::from_millis(700);
-
-fn settings_id() -> egui::ViewportId {
-    egui::ViewportId::from_hash_of("settings")
-}
 
 /// What the update button shows.
 enum UpdateState {
@@ -64,15 +63,7 @@ pub struct App {
     /// Terminal the user tried to close while its agent was running, and when. A second try closes it.
     close_armed: Option<(Target, Instant)>,
     error: Option<String>,
-    style: Style,
-    /// Contents of the configuration file when last read.
-    config: Option<String>,
-    config_error: Option<String>,
-    /// False while the configuration file cannot be read or has a mistake.
-    config_valid: bool,
-    settings: Option<Settings>,
-    /// Changed in the settings but not saved yet.
-    unsaved_style: bool,
+    config: Config,
     /// Offset from the configured font size (⌘+ / ⌘-).
     zoom: f32,
     /// None if another cabostty is using the state; then nothing is restored or saved.
@@ -98,6 +89,7 @@ impl App {
         // Use Cmd +/- for the terminal font size, not to zoom the whole window.
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let (tx, rx) = mpsc::channel();
+        let config = Config::new(ctx, paths.home.as_deref());
         let mut app = Self {
             paths,
             model: Model::default(),
@@ -110,12 +102,7 @@ impl App {
             rename: None,
             close_armed: None,
             error: None,
-            style: Style::default(),
-            config: None,
-            config_error: None,
-            config_valid: true,
-            settings: None,
-            unsaved_style: false,
+            config,
             zoom: 0.0,
             store: None,
             updater: None,
@@ -124,13 +111,11 @@ impl App {
             update_armed: None,
             relaunch: false,
         };
-        app.apply_style(ctx, Style::default(), true);
-        app.reload_config(ctx);
         app.restore(ctx);
         // Only the instance that owns the state updates, so that two never replace the app at once.
         if app.store.is_some() {
             let wake = ctx.clone();
-            app.updater = Updater::start(app.style.update.auto, move || wake.request_repaint());
+            app.updater = Updater::start(app.config.style.update.auto, move || wake.request_repaint());
         }
         if !app.model.workspaces.is_empty() {
             return app;
@@ -139,119 +124,13 @@ impl App {
         app
     }
 
-    /// Applies the configuration file if it changed. Keeps the current style if it has a mistake.
-    fn reload_config(&mut self, ctx: &egui::Context) {
-        if self.unsaved_style {
-            return;
-        }
-        let text = match style::read(self.paths.home.as_deref()) {
-            Ok(text) => text,
-            Err(e) => {
-                self.config_error = Some(t!("error.config_read", error = e));
-                self.config = None;
-                self.config_valid = false;
-                return;
-            }
-        };
-        if self.config.as_ref() == Some(&text) {
-            return;
-        }
-        let parsed = style::parse(&text);
-        self.config_valid = parsed.is_ok();
-        match parsed {
-            Ok(style) => {
-                let font_changed = style.font.family != self.style.font.family || self.config_error.is_some();
-                self.apply_style(ctx, style, font_changed);
-            }
-            Err(e) => self.config_error = Some(t!("error.config_invalid", error = e)),
-        }
-        self.config = Some(text);
-    }
-
-    fn apply_style(&mut self, ctx: &egui::Context, style: Style, load_fonts: bool) {
-        i18n::set(style.general.language);
-        self.config_error = if load_fonts { view::install_fonts(ctx, &style.font.family).err() } else { None };
-        let c = &style.colors;
-        let light = c.sidebar.intensity() > 0.5;
-        let (theme, mut visuals) = if light {
-            (egui::Theme::Light, egui::Visuals::light())
-        } else {
-            (egui::Theme::Dark, egui::Visuals::dark())
-        };
-        visuals.window_fill = c.sidebar;
-        // Derive buttons, sliders and borders from the theme instead of egui's grays.
-        let tint = |t| c.sidebar.lerp_to_gamma(c.foreground, t);
-        visuals.extreme_bg_color = tint(0.06);
-        visuals.window_stroke.color = tint(0.2);
-        let w = &mut visuals.widgets;
-        w.noninteractive.bg_stroke.color = tint(0.12);
-        for (state, fill) in
-            [(&mut w.inactive, 0.12), (&mut w.hovered, 0.2), (&mut w.active, 0.28), (&mut w.open, 0.16)]
-        {
-            state.bg_fill = tint(fill);
-            state.weak_bg_fill = tint(fill);
-            state.bg_stroke = egui::Stroke::NONE;
-            state.fg_stroke.color = c.foreground;
-            state.corner_radius = egui::CornerRadius::same(6);
-        }
-        visuals.panel_fill = c.sidebar.gamma_multiply(c.background_opacity);
-        visuals.override_text_color = Some(c.foreground);
-        visuals.selection.bg_fill = c.selection;
-        visuals.selection.stroke.color = c.foreground;
-        ctx.set_theme(theme);
-        ctx.set_visuals_of(theme, visuals);
-        self.style = style;
-        ctx.request_repaint();
-    }
-
-    fn settings_window(&mut self, ctx: &egui::Context) {
-        let Some(settings) = &mut self.settings else { return };
-        let mut style = self.style.clone();
-        let window = egui::ViewportBuilder::default()
-            .with_title(t!("settings.window"))
-            .with_fullsize_content_view(true)
-            .with_titlebar_shown(false)
-            .with_title_shown(false)
-            .with_inner_size(settings::SIZE)
-            .with_min_inner_size(settings::SIZE)
-            .with_minimize_button(false)
-            .with_maximize_button(false);
-        let response = ctx
-            .show_viewport_immediate(settings_id(), window, |ui, _| settings.show(ui, &mut style, self.config_valid));
-        if response.changed {
-            let font_changed = style.font.family != self.style.font.family;
-            self.apply_style(ctx, style, font_changed);
-            self.unsaved_style = true;
-        }
-        if response.close {
-            self.settings = None;
-        }
-        // Save once a slider or color is released, not on every step of the drag.
-        if self.unsaved_style && (!response.dragging || response.close) {
-            self.save_style();
-        }
-        if response.open_file
-            && let Err(e) = style::open_in_editor(self.paths.home.as_deref())
-        {
-            self.error = Some(t!("error.config_open", error = e));
-        }
-    }
-
-    fn save_style(&mut self) {
-        self.unsaved_style = false;
-        match style::write(self.paths.home.as_deref(), &self.style) {
-            Ok(text) => self.config = Some(text),
-            Err(e) => self.error = Some(t!("error.settings_save", error = e)),
-        }
-    }
-
     fn font_size(&self) -> f32 {
-        (self.style.font.size + self.zoom).clamp(*style::FONT_SIZE.start(), *style::FONT_SIZE.end())
+        (self.config.style.font.size + self.zoom).clamp(*style::FONT_SIZE.start(), *style::FONT_SIZE.end())
     }
 
     fn zoom_by(&mut self, step: f32) {
-        self.zoom = self.font_size() + step - self.style.font.size;
-        self.zoom = self.font_size() - self.style.font.size;
+        self.zoom = self.font_size() + step - self.config.style.font.size;
+        self.zoom = self.font_size() - self.config.style.font.size;
     }
 
     /// Reopens the previous workspaces. Shells start fresh, and Claude Code resumes its sessions.
@@ -279,7 +158,7 @@ impl App {
                     opened.push(id);
                     widths.push((id, pane.width));
                     // Claude Code finds a session only from the directory it belongs to.
-                    if self.style.claude.resume && exists {
+                    if self.config.style.claude.resume && exists {
                         self.resume(id, pane.session);
                     }
                 }
@@ -445,7 +324,7 @@ impl App {
                 TermEvent::ClipboardStore(_, text) => ctx.copy_text(text),
                 TermEvent::ColorRequest(index, format) => {
                     if let Some(s) = self.sessions.get(&id) {
-                        let c = view::indexed(index, s.term.lock().colors(), &self.style.colors);
+                        let c = view::indexed(index, s.term.lock().colors(), &self.config.style.colors);
                         s.write(format(Rgb { r: c.r(), g: c.g(), b: c.b() }).into_bytes());
                     }
                 }
@@ -520,13 +399,7 @@ impl App {
             Command::CyclePane(step) => self.model.cycle_pane(step),
             Command::Zoom(step) => self.zoom_by(step),
             Command::ResetZoom => self.zoom = 0.0,
-            Command::OpenSettings => {
-                if self.settings.is_some() {
-                    ctx.send_viewport_cmd_to(settings_id(), egui::ViewportCommand::Focus);
-                } else {
-                    self.settings = Some(Settings::new());
-                }
-            }
+            Command::OpenSettings => self.config.open_settings(ctx),
         }
     }
 
@@ -565,7 +438,7 @@ impl App {
             UpdateState::Downloading(version) => Some(t!("update.downloading", version = version)),
             _ => None,
         };
-        let colors = &self.style.colors;
+        let colors = &self.config.style.colors;
         if let Some(status) = status {
             ui.label(RichText::new(status).size(11.5).color(colors.muted));
             return;
@@ -614,7 +487,7 @@ impl App {
                     Target::Pane(_) => t!("notice.close_running"),
                     Target::Workspace(_) => t!("notice.close_workspace"),
                 };
-                ui.colored_label(self.style.colors.accent, text);
+                ui.colored_label(self.config.style.colors.accent, text);
             } else {
                 self.close_armed = None;
             }
@@ -623,7 +496,7 @@ impl App {
         if matches!(self.update, UpdateState::Ready(_)) && ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
             self.update_button(ui);
         }
-        if let Some(error) = &self.config_error {
+        if let Some(error) = &self.config.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
         if let Some(error) = &self.error {
@@ -661,11 +534,12 @@ impl App {
             let active = i == ws.active;
             if let (Some(session), Some(view)) = (self.sessions.get_mut(&pane.id), self.views.get_mut(&pane.id)) {
                 ui.scope_builder(egui::UiBuilder::new().id_salt(pane.id).max_rect(rect), |ui| {
-                    view.show(ui, session, &self.style, font_size, focused && active);
+                    view.show(ui, session, &self.config.style, font_size, focused && active);
                 });
             }
             if active && count > 1 {
-                ui.painter().hline(rect.x_range(), rect.top() + 0.5, egui::Stroke::new(1.0, self.style.colors.accent));
+                let stroke = egui::Stroke::new(1.0, self.config.style.colors.accent);
+                ui.painter().hline(rect.x_range(), rect.top() + 0.5, stroke);
             }
         }
 
@@ -673,7 +547,7 @@ impl App {
             let gap = egui::Rect::from_x_y_ranges(rects[i - 1].right()..=rects[i].left(), area.y_range());
             let response = ui.interact(gap, ui.scope_id().with(("divider", ws.panes[i].id)), Sense::click_and_drag());
             let response = response.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
-            let colors = &self.style.colors;
+            let colors = &self.config.style.colors;
             let strength = if response.hovered() || response.dragged() { 0.4 } else { 0.15 };
             let color = colors.background.lerp_to_gamma(colors.foreground, strength);
             ui.painter().vline(gap.center().x, gap.y_range(), egui::Stroke::new(1.0, color));
@@ -894,7 +768,7 @@ impl App {
         self.handle_updates();
         if self.last_poll.elapsed() >= POLL {
             self.last_poll = Instant::now();
-            self.reload_config(ctx);
+            self.config.reload(ctx, self.paths.home.as_deref());
             self.poll_processes();
             self.save();
         }
@@ -918,13 +792,15 @@ impl App {
         self.cancel_stale_rename(ui.ctx());
         let title = self.model.workspaces.get(self.model.active).map_or_else(String::new, |ws| ws.label().to_owned());
         let fill = ui.visuals().panel_fill;
-        view::title_bar(ui, &title, fill, self.style.colors.muted, |ui| self.update_button(ui));
-        self.settings_window(&ui.ctx().clone());
+        view::title_bar(ui, &title, fill, self.config.style.colors.muted, |ui| self.update_button(ui));
+        if let Err(e) = self.config.settings_window(&ui.ctx().clone(), self.paths.home.as_deref()) {
+            self.error = Some(e);
+        }
         // When the configured width changes, forget the width set by dragging.
-        let width = self.style.layout.sidebar_width;
+        let width = self.config.style.layout.sidebar_width;
         let sidebar = Sidebar {
             model: &self.model,
-            colors: &self.style.colors,
+            colors: &self.config.style.colors,
             close_armed: self.close_armed(),
             rename: &mut self.rename,
             commands: Vec::new(),
@@ -941,7 +817,7 @@ impl App {
         for command in commands {
             self.run(&ui.ctx().clone(), command);
         }
-        let colors = &self.style.colors;
+        let colors = &self.config.style.colors;
         let fill = colors.background.gamma_multiply(colors.background_opacity);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(fill)).show(ui, |ui| {
             self.notices(ui);
@@ -965,8 +841,8 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        if self.unsaved_style {
-            self.save_style();
+        if let Err(e) = self.config.save_on_exit(self.paths.home.as_deref()) {
+            self.error = Some(e);
         }
         self.poll_processes();
         self.save();
@@ -1157,7 +1033,7 @@ mod tests {
         fn row(&mut self, label: &str) -> Pos2 {
             self.frame(vec![]);
             // The title bar shows the label too.
-            let area = Rect::from_min_max(pos2(0.0, 28.0), pos2(self.app.style.layout.sidebar_width, 700.0));
+            let area = Rect::from_min_max(pos2(0.0, 28.0), pos2(self.app.config.style.layout.sidebar_width, 700.0));
             let row = self.texts.iter().find(|(text, rect)| text == label && area.contains_rect(*rect));
             row.unwrap_or_else(|| panic!("{label} is not in {:?}", self.texts)).1.center()
         }
@@ -1212,11 +1088,11 @@ mod tests {
         let mut h = Harness::start(home);
         assert_eq!(h.ids(), [[1]]);
         assert_eq!(h.app.model.active_pane().unwrap().cwd, Some(h.home.first_dir()));
-        assert_eq!(h.app.style.font.size, 20.0, "the configuration must come from the given home");
+        assert_eq!(h.app.config.style.font.size, 20.0, "the configuration must come from the given home");
 
         h.poll();
         assert_eq!(h.ids(), [[1]]);
-        assert_eq!((&h.app.error, &h.app.config_error), (&None, &None));
+        assert_eq!((&h.app.error, &h.app.config.error), (&None, &None));
         assert!(h.home.0.join("Library/Application Support/cabostty/state.json").is_file());
     }
 
@@ -1313,15 +1189,15 @@ mod tests {
             h.press(CMD, key);
         }
         assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2]], (1, 0)));
-        assert!(h.app.font_size() == 13.0 && h.app.settings.is_none() && h.app.rename.is_some());
+        assert!(h.app.font_size() == 13.0 && h.app.config.settings.is_none() && h.app.rename.is_some());
     }
 
     #[test]
     fn shortcut_opens_the_settings() {
         let mut h = Harness::new("settings");
-        assert!(h.app.settings.is_none());
+        assert!(h.app.config.settings.is_none());
         h.press(CMD, Key::Comma);
-        assert!(h.app.settings.is_some());
+        assert!(h.app.config.settings.is_some());
     }
 
     #[test]
@@ -1340,7 +1216,7 @@ mod tests {
         assert_eq!(h.app.font_size(), 12.0);
         h.press(CMD, Key::Num0);
         assert_eq!((h.app.font_size(), h.size(1)), (13.0, normal));
-        assert_eq!(h.app.style.font.size, 13.0, "the setting stays");
+        assert_eq!(h.app.config.style.font.size, 13.0, "the setting stays");
     }
 
     #[test]
@@ -1560,22 +1436,100 @@ mod tests {
         let normal = h.size(1);
         h.home.configure("[font]\nsize = 20\n[colors]\naccent = \"#112233\"");
         h.poll();
-        let style = h.app.style.clone();
+        let style = h.app.config.style.clone();
         assert_eq!((style.font.size, style.colors.accent), (20.0, style::rgb(0x112233)));
         h.frame(vec![]);
         assert!(h.size(1).cell_h > normal.cell_h, "the terminal uses the new size");
-        assert_eq!((h.app.config_valid, &h.app.config_error), (true, &None));
+        assert_eq!((h.app.config.valid, &h.app.config.error), (true, &None));
 
         for mistake in ["[font]\nsize = 0", "[font]\nsiez = 10", "[font"] {
             h.home.configure(mistake);
             h.poll();
-            assert_eq!(h.app.style, style, "{mistake}");
-            assert!(!h.app.config_valid && h.app.config_error.is_some(), "{mistake}");
+            assert_eq!(h.app.config.style, style, "{mistake}");
+            assert!(!h.app.config.valid && h.app.config.error.is_some(), "{mistake}");
         }
 
         h.home.configure("[font]\nsize = 10");
         h.poll();
-        assert_eq!(h.app.style.font.size, 10.0);
-        assert_eq!((h.app.config_valid, &h.app.config_error), (true, &None));
+        assert_eq!(h.app.config.style.font.size, 10.0);
+        assert_eq!((h.app.config.valid, &h.app.config.error), (true, &None));
+    }
+
+    impl Harness {
+        fn config_file(&self) -> String {
+            std::fs::read_to_string(self.home.0.join(".config/cabostty/config.toml")).unwrap()
+        }
+
+        /// Opens the settings and drags the font size to a larger one, without releasing the button.
+        /// Without a real window, egui draws the settings inside the main one.
+        fn drag_font_size(&mut self) -> Pos2 {
+            self.press(CMD, Key::Comma);
+            // The first frames only measure the window.
+            (0..3).for_each(|_| self.frame(vec![]));
+            let label = self.texts.iter().find(|(text, _)| text == t!("settings.size")).unwrap().1;
+            let value =
+                self.texts.iter().find(|(_, r)| r.left() > label.right() && r.y_range().contains(label.center().y));
+            let mut pos = value.unwrap().1.center();
+            self.frame(vec![Event::PointerMoved(pos)]);
+            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+            self.frame(vec![Event::PointerButton { pos, button, pressed: true, modifiers }]);
+            for _ in 0..5 {
+                pos.x += 10.0;
+                self.frame(vec![Event::PointerMoved(pos)]);
+            }
+            pos
+        }
+
+        fn release(&mut self, pos: Pos2) {
+            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+            self.frame(vec![Event::PointerButton { pos, button, pressed: false, modifiers }]);
+        }
+    }
+
+    #[test]
+    fn settings_apply_at_once_and_are_saved_on_release() {
+        let mut h = Harness::new("settings-save");
+        let (normal, file) = (h.size(1), h.config_file());
+        let pos = h.drag_font_size();
+        let size = h.app.config.style.font.size;
+        assert!(size > 13.0, "{size}");
+        assert!(h.size(1).cell_h > normal.cell_h, "the terminal uses the new size");
+        h.poll();
+        assert_eq!(h.app.config.style.font.size, size, "reading the file must not undo the change");
+        assert_eq!(h.config_file(), file, "not saved during the drag");
+
+        h.release(pos);
+        let saved = h.config_file();
+        assert_eq!(style::parse(&saved).unwrap(), h.app.config.style);
+        assert_ne!(saved, file);
+
+        // Later changes to the file win, so it is not saved again.
+        h.home.configure("[font]\nsize = 10");
+        let file = h.config_file();
+        h.poll();
+        h.frame(vec![]);
+        assert_eq!((h.app.config.style.font.size, h.config_file()), (10.0, file));
+        assert_eq!(h.app.error, None);
+    }
+
+    #[test]
+    fn unsaved_settings_are_saved_on_exit() {
+        let mut h = Harness::new("settings-exit");
+        h.drag_font_size();
+        let style = h.app.config.style.clone();
+        assert_ne!(style::parse(&h.config_file()).unwrap(), style);
+        let h = h.restart();
+        assert_eq!(h.app.config.style, style);
+    }
+
+    #[test]
+    fn settings_cannot_change_a_file_with_a_mistake() {
+        let mut h = Harness::new("settings-mistake");
+        h.home.configure("[font]\nsize = 0");
+        h.poll();
+        let (style, file) = (h.app.config.style.clone(), h.config_file());
+        let pos = h.drag_font_size();
+        h.release(pos);
+        assert_eq!((&h.app.config.style, h.config_file()), (&style, file));
     }
 }

@@ -1,5 +1,4 @@
 mod app;
-mod command;
 mod i18n;
 mod input;
 mod link;
@@ -10,6 +9,7 @@ mod settings;
 mod state;
 mod style;
 mod themes;
+mod ui;
 mod update;
 mod view;
 
