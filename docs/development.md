@@ -37,6 +37,7 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/app/updates.rs`: follows the check and download of a new release, and installs it on exit
 - `src/ui/theme.rs`: colors of egui widgets from the configured ones
 - `src/app/mod.rs`: order of a frame, running commands and process polling (every 700 ms)
+- `src/app/clips.rs`: makes the clips in `docs/media`; only built for tests
 
 `scripts/licenses.py` collects the licenses of all libraries into the app. If it fails after a dependency
 change, see [licenses/README.md](../licenses/README.md).
@@ -54,6 +55,18 @@ To resume sessions, it reads the session ID from `~/.claude/sessions/<pid>.json`
 Text shown in the app is in `locales/en.toml` and `locales/ja.toml`. Use it with `t!("section.key")`, or `t!("section.key", name = value)` to fill in `{name}`. Tests check that all languages have the same keys and placeholders, and that the source uses every key.
 
 To add a language, add a file in `locales/` and a variant to `Language` in `src/i18n.rs`.
+
+## Clips in the usage guides
+
+The clips in `docs/media` come from a script. After changing how the app looks, regenerate all of them and commit the result:
+
+```sh
+mise exec -- cargo test clips::generate -- --ignored --nocapture
+```
+
+This runs the real app without a window, with a temporary home and a fixed shell prompt, and needs no permissions. It takes about a minute and prints the length and size of each clip. A plain `cargo test` skips it.
+
+To add a clip, write a function like `panes` in `src/app/clips.rs` and add it to `CLIPS`. It runs once for each language. Keep a clip between 5 and 10 seconds and below 1 MB, and add it to both guides with an alternative text. The guides must be complete without the clips.
 
 ## Pitfalls
 
@@ -95,7 +108,7 @@ The app has an ad-hoc signature only. It is not notarized, which would need an A
 Renovate runs every Monday from `.github/workflows/renovate.yml` and opens pull requests for releases at least 7 days old. Compatible crate updates merge automatically once CI passes. These wait for review:
 
 - major versions, and minor versions of 0.x crates
-- `eframe`, `alacritty_terminal`, `fontdb` and `rfd`, because CI cannot check rendering or input
+- `eframe` with the `egui` crates for the clips, `alacritty_terminal`, `fontdb` and `rfd`, because CI cannot check rendering or input
 - GitHub Actions, and the monthly update of indirect dependencies
 
 The workflow needs a GitHub App installed on this repository, and the secrets `RENOVATE_APP_CLIENT_ID` and `RENOVATE_APP_PRIVATE_KEY`.

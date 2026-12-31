@@ -28,8 +28,14 @@
     {
       "description": "CI cannot check rendering or input, so a person reviews these",
       "matchManagers": ["cargo"],
-      "matchPackageNames": ["alacritty_terminal", "eframe", "fontdb", "rfd"],
+      "matchPackageNames": ["alacritty_terminal", "eframe", "egui_kittest", "egui_system_font_provider", "fontdb", "rfd"],
       "automerge": false
+    },
+    {
+      "description": "These must have the same version",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["eframe", "egui_kittest", "egui_system_font_provider"],
+      "groupName": "egui"
     },
     {
       "description": "Actions handle tokens and releases, so a person reviews them",
