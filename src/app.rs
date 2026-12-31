@@ -10,9 +10,9 @@ use alacritty_terminal::vte::ansi::Rgb;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, Color32, Key, RichText, Sense, Ui, vec2};
 
-use crate::command::{self, Command};
+use crate::command::{self, Command, Target};
 use crate::i18n::{self, t};
-use crate::model::{Model, Status, TermId, Workspace, WsId};
+use crate::model::{Model, Status, TermId, Workspace};
 use crate::process;
 use crate::session::{Session, Size};
 use crate::settings::{self, Settings};
@@ -27,12 +27,6 @@ fn settings_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("settings")
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Target {
-    Workspace(WsId),
-    Pane(TermId),
-}
-
 /// What the update button shows.
 enum UpdateState {
     Idle,
@@ -42,6 +36,7 @@ enum UpdateState {
     Ready(Update),
 }
 
+/// A name being typed in the sidebar.
 struct Rename {
     target: Target,
     text: String,
@@ -64,6 +59,7 @@ pub struct App {
     tx: mpsc::Sender<(TermId, TermEvent)>,
     rx: mpsc::Receiver<(TermId, TermEvent)>,
     last_poll: Instant,
+    /// State of the sidebar. While set, the terminal has no focus and the shortcuts are off.
     rename: Option<Rename>,
     /// Terminal the user tried to close while its agent was running, and when. A second try closes it.
     close_armed: Option<(Target, Instant)>,
@@ -397,7 +393,7 @@ impl App {
                 ws.into_iter().flat_map(|w| &w.panes).map(|p| (p.id, p.agent)).collect()
             }
         };
-        if panes.iter().any(|p| p.1) && !self.is_close_armed(target) {
+        if panes.iter().any(|p| p.1) && self.close_armed() != Some(target) {
             self.close_armed = Some((target, Instant::now()));
             return;
         }
@@ -406,8 +402,9 @@ impl App {
         }
     }
 
-    fn is_close_armed(&self, target: Target) -> bool {
-        self.close_armed.is_some_and(|(t, at)| t == target && at.elapsed() < Duration::from_secs(3))
+    /// What a second try to close would close now, although an agent is running.
+    fn close_armed(&self) -> Option<Target> {
+        self.close_armed.filter(|(_, at)| at.elapsed() < Duration::from_secs(3)).map(|(target, _)| target)
     }
 
     fn start_rename(&mut self, target: Target) {
@@ -503,6 +500,7 @@ impl App {
                     self.request_close(Target::Pane(id));
                 }
             }
+            Command::CloseWorkspace(id) => self.request_close(Target::Workspace(id)),
             Command::RenameAgent => {
                 if let Some(pane) = self.model.active_pane().filter(|t| t.agent) {
                     self.start_rename(Target::Pane(pane.id));
@@ -513,7 +511,11 @@ impl App {
                     self.start_rename(Target::Workspace(ws.id));
                 }
             }
+            Command::StartRename(target) => self.start_rename(target),
+            Command::SetName(Target::Workspace(id), name) => self.model.rename_workspace(id, &name),
+            Command::SetName(Target::Pane(id), name) => self.model.rename_agent(id, &name),
             Command::Select(index) => self.model.select(index),
+            Command::Focus(id) => self.model.focus(id),
             Command::CycleWorkspace(step) => self.model.cycle(step),
             Command::CyclePane(step) => self.model.cycle_pane(step),
             Command::Zoom(step) => self.zoom_by(step),
@@ -526,144 +528,6 @@ impl App {
                 }
             }
         }
-    }
-
-    /// While `target` is being renamed, draws the text field and returns true.
-    fn rename_field(&mut self, ui: &mut Ui, target: Target) -> bool {
-        let Some(rename) = self.rename.as_mut().filter(|r| r.target == target) else { return false };
-        let mut output = egui::TextEdit::singleline(&mut rename.text).desired_width(f32::INFINITY).show(ui);
-        if !rename.started {
-            rename.started = true;
-            output.response.request_focus();
-            let all = CCursorRange::two(CCursor::new(0), CCursor::new(rename.text.chars().count()));
-            output.state.cursor.set_char_range(Some(all));
-            output.state.store(ui.ctx(), output.response.id);
-        } else if output.response.lost_focus() {
-            let rename = self.rename.take().unwrap();
-            if !ui.input(|i| i.key_pressed(Key::Escape)) {
-                match target {
-                    Target::Workspace(id) => self.model.rename_workspace(id, &rename.text),
-                    Target::Pane(id) => self.model.rename_agent(id, &rename.text),
-                }
-            }
-        }
-        true
-    }
-
-    fn sidebar(&mut self, ui: &mut Ui) {
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(t!("sidebar.workspaces")).color(self.style.colors.muted).small());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("+").on_hover_text(t!("sidebar.new_terminal")).clicked() {
-                    self.open(ui.ctx(), self.active_cwd(), true);
-                }
-                if ui.small_button("📂").on_hover_text(t!("sidebar.open_directory")).clicked() {
-                    self.open_directory(ui.ctx());
-                }
-            });
-        });
-        ui.add_space(4.0);
-
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for (i, ws) in self.model.workspaces.clone().into_iter().enumerate() {
-                let target = Target::Workspace(ws.id);
-                if self.rename_field(ui, target) {
-                    self.workspace_agents(ui, &ws);
-                    continue;
-                }
-                let name = RichText::new(ws.label()).strong();
-                let r = row(ui, i == self.model.active, None, name, None);
-                let close = self.close_button(ui, r.rect, target);
-                let r = r.on_hover_text(t!("sidebar.rename_workspace"));
-                if close {
-                    self.request_close(target);
-                    // The rows below have moved.
-                    break;
-                }
-                if r.clicked() {
-                    self.model.select(i);
-                }
-                if r.double_clicked() {
-                    self.start_rename(target);
-                }
-                self.workspace_agents(ui, &ws);
-            }
-            self.agents(ui);
-        });
-    }
-
-    /// Lists what runs in a workspace, below its row. The details are in the list of agents.
-    fn workspace_agents(&mut self, ui: &mut Ui, ws: &Workspace) {
-        for pane in ws.panes.iter().filter(|p| p.agent) {
-            let (dot, status) = status_look(pane.status, &self.style.colors);
-            let text =
-                [pane.agent_label(), status].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-            let name = RichText::new(text).small().color(self.style.colors.muted);
-            let r = ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                row(ui, false, Some(dot), name, None)
-            });
-            if r.inner.clicked() {
-                self.model.focus(pane.id);
-            }
-        }
-    }
-
-    /// Lists every running Claude Code, whatever its workspace.
-    fn agents(&mut self, ui: &mut Ui) {
-        let agents: Vec<_> = self.model.agents().map(|(ws, pane)| (ws.label().to_owned(), pane.clone())).collect();
-        if agents.is_empty() {
-            return;
-        }
-        ui.add_space(14.0);
-        ui.label(RichText::new(t!("sidebar.agents")).color(self.style.colors.muted).small());
-        ui.add_space(4.0);
-        let active = self.model.active_term();
-        for (workspace, pane) in agents {
-            let target = Target::Pane(pane.id);
-            if self.rename_field(ui, target) {
-                continue;
-            }
-            let colors = &self.style.colors;
-            let (dot, status) = status_look(pane.status, colors);
-            let detail = [status, &pane.title].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-            let name = RichText::new(pane.agent_name.unwrap_or(workspace));
-            let r = row(ui, active == Some(pane.id), Some(dot), name, Some((&detail, colors.muted)))
-                .on_hover_text(t!("sidebar.rename_agent"));
-            if r.clicked() {
-                self.model.focus(pane.id);
-            }
-            if r.double_clicked() {
-                self.start_rename(target);
-            }
-        }
-    }
-
-    /// Shows × at the right end of a row under the pointer, and returns true when it is clicked.
-    fn close_button(&self, ui: &mut Ui, row: egui::Rect, target: Target) -> bool {
-        let armed = self.is_close_armed(target);
-        if !armed && !ui.rect_contains_pointer(row) {
-            return false;
-        }
-        let rect = egui::Rect::from_center_size(row.right_center() - vec2(12.0, 0.0), egui::Vec2::splat(16.0));
-        let response = ui.interact(rect, ui.scope_id().with(("close", target)), Sense::click());
-        let colors = &self.style.colors;
-        // Cover the end of a long name.
-        ui.painter().rect_filled(rect.expand(1.0), 4.0, colors.sidebar.lerp_to_gamma(colors.foreground, 0.12));
-        if response.hovered() {
-            ui.painter().rect_filled(rect, 4.0, colors.foreground.gamma_multiply(0.15));
-        }
-        let color = match (armed, response.hovered()) {
-            (true, _) => colors.accent,
-            (false, true) => colors.foreground,
-            (false, false) => colors.muted,
-        };
-        let cross = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(7.0));
-        let stroke = egui::Stroke::new(1.3, color);
-        ui.painter().line_segment([cross.left_top(), cross.right_bottom()], stroke);
-        ui.painter().line_segment([cross.right_top(), cross.left_bottom()], stroke);
-        response.on_hover_text(t!("sidebar.close_workspace")).clicked()
     }
 
     /// Paints the title bar behind the window buttons and shows the workspace name in it.
@@ -745,7 +609,7 @@ impl App {
                 Target::Pane(id) => self.sessions.contains_key(&id),
                 Target::Workspace(id) => self.model.workspaces.iter().any(|w| w.id == id),
             };
-            if exists && self.is_close_armed(target) {
+            if exists && self.close_armed() == Some(target) {
                 let text = match target {
                     Target::Pane(_) => t!("notice.close_running"),
                     Target::Workspace(_) => t!("notice.close_workspace"),
@@ -825,6 +689,154 @@ impl App {
                 ws.panes[i].width = both - ws.panes[i - 1].width;
             }
         }
+    }
+}
+
+/// Draws the sidebar. Changes only the name being typed; everything else is up to the commands it returns.
+struct Sidebar<'a> {
+    model: &'a Model,
+    colors: &'a style::Colors,
+    close_armed: Option<Target>,
+    rename: &'a mut Option<Rename>,
+    commands: Vec<Command>,
+}
+
+impl Sidebar<'_> {
+    fn show(mut self, ui: &mut Ui) -> Vec<Command> {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(t!("sidebar.workspaces")).color(self.colors.muted).small());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("+").on_hover_text(t!("sidebar.new_terminal")).clicked() {
+                    self.commands.push(Command::Open);
+                }
+                if ui.small_button("📂").on_hover_text(t!("sidebar.open_directory")).clicked() {
+                    self.commands.push(Command::OpenDirectory);
+                }
+            });
+        });
+        ui.add_space(4.0);
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (i, ws) in self.model.workspaces.iter().enumerate() {
+                self.workspace(ui, i, ws);
+                self.workspace_agents(ui, ws);
+            }
+            self.agents(ui);
+        });
+        self.commands
+    }
+
+    fn workspace(&mut self, ui: &mut Ui, index: usize, ws: &Workspace) {
+        let target = Target::Workspace(ws.id);
+        if self.rename_field(ui, target) {
+            return;
+        }
+        let name = RichText::new(ws.label()).strong();
+        let r = row(ui, index == self.model.active, None, name, None);
+        let close = self.close_button(ui, r.rect, target);
+        let r = r.on_hover_text(t!("sidebar.rename_workspace"));
+        if close {
+            self.commands.push(Command::CloseWorkspace(ws.id));
+            return;
+        }
+        if r.clicked() {
+            self.commands.push(Command::Select(index));
+        }
+        if r.double_clicked() {
+            self.commands.push(Command::StartRename(target));
+        }
+    }
+
+    /// Lists what runs in a workspace, below its row. The details are in the list of agents.
+    fn workspace_agents(&mut self, ui: &mut Ui, ws: &Workspace) {
+        for pane in ws.panes.iter().filter(|p| p.agent) {
+            let (dot, status) = status_look(pane.status, self.colors);
+            let text =
+                [pane.agent_label(), status].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+            let name = RichText::new(text).small().color(self.colors.muted);
+            let r = ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                row(ui, false, Some(dot), name, None)
+            });
+            if r.inner.clicked() {
+                self.commands.push(Command::Focus(pane.id));
+            }
+        }
+    }
+
+    /// Lists every running Claude Code, whatever its workspace.
+    fn agents(&mut self, ui: &mut Ui) {
+        let mut agents = self.model.agents().peekable();
+        if agents.peek().is_none() {
+            return;
+        }
+        ui.add_space(14.0);
+        ui.label(RichText::new(t!("sidebar.agents")).color(self.colors.muted).small());
+        ui.add_space(4.0);
+        let active = self.model.active_term();
+        for (ws, pane) in agents {
+            let target = Target::Pane(pane.id);
+            if self.rename_field(ui, target) {
+                continue;
+            }
+            let (dot, status) = status_look(pane.status, self.colors);
+            let detail = [status, &pane.title].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+            let name = RichText::new(pane.agent_name.as_deref().unwrap_or(ws.label()));
+            let r = row(ui, active == Some(pane.id), Some(dot), name, Some((&detail, self.colors.muted)))
+                .on_hover_text(t!("sidebar.rename_agent"));
+            if r.clicked() {
+                self.commands.push(Command::Focus(pane.id));
+            }
+            if r.double_clicked() {
+                self.commands.push(Command::StartRename(target));
+            }
+        }
+    }
+
+    /// While `target` is being renamed, draws the text field and returns true.
+    fn rename_field(&mut self, ui: &mut Ui, target: Target) -> bool {
+        let Some(rename) = self.rename.as_mut().filter(|r| r.target == target) else { return false };
+        let mut output = egui::TextEdit::singleline(&mut rename.text).desired_width(f32::INFINITY).show(ui);
+        if !rename.started {
+            rename.started = true;
+            output.response.request_focus();
+            let all = CCursorRange::two(CCursor::new(0), CCursor::new(rename.text.chars().count()));
+            output.state.cursor.set_char_range(Some(all));
+            output.state.store(ui.ctx(), output.response.id);
+        } else if output.response.lost_focus() {
+            let rename = self.rename.take().unwrap();
+            if !ui.input(|i| i.key_pressed(Key::Escape)) {
+                self.commands.push(Command::SetName(target, rename.text));
+            }
+        }
+        true
+    }
+
+    /// Shows × at the right end of a row under the pointer, and returns true when it is clicked.
+    fn close_button(&self, ui: &mut Ui, row: egui::Rect, target: Target) -> bool {
+        let armed = self.close_armed == Some(target);
+        if !armed && !ui.rect_contains_pointer(row) {
+            return false;
+        }
+        let rect = egui::Rect::from_center_size(row.right_center() - vec2(12.0, 0.0), egui::Vec2::splat(16.0));
+        let response = ui.interact(rect, ui.scope_id().with(("close", target)), Sense::click());
+        let colors = self.colors;
+        // Cover the end of a long name.
+        ui.painter().rect_filled(rect.expand(1.0), 4.0, colors.sidebar.lerp_to_gamma(colors.foreground, 0.12));
+        if response.hovered() {
+            ui.painter().rect_filled(rect, 4.0, colors.foreground.gamma_multiply(0.15));
+        }
+        let color = match (armed, response.hovered()) {
+            (true, _) => colors.accent,
+            (false, true) => colors.foreground,
+            (false, false) => colors.muted,
+        };
+        let cross = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(7.0));
+        let stroke = egui::Stroke::new(1.3, color);
+        ui.painter().line_segment([cross.left_top(), cross.right_bottom()], stroke);
+        ui.painter().line_segment([cross.right_top(), cross.left_bottom()], stroke);
+        response.on_hover_text(t!("sidebar.close_workspace")).clicked()
     }
 }
 
@@ -910,9 +922,25 @@ impl App {
         self.settings_window(&ui.ctx().clone());
         // When the configured width changes, forget the width set by dragging.
         let width = self.style.layout.sidebar_width;
-        egui::Panel::left(egui::Id::unique(("sidebar", width.to_bits())))
+        let sidebar = Sidebar {
+            model: &self.model,
+            colors: &self.style.colors,
+            close_armed: self.close_armed(),
+            rename: &mut self.rename,
+            commands: Vec::new(),
+        };
+        let commands = egui::Panel::left(egui::Id::unique(("sidebar", width.to_bits())))
             .default_size(width)
-            .show(ui, |ui| self.sidebar(ui));
+            .show(ui, |ui| sidebar.show(ui))
+            .inner;
+        if !commands.is_empty() {
+            // The sidebar shows the result in the next frame.
+            ui.ctx().request_repaint();
+        }
+        // Before the panes, so that they show the result in this frame.
+        for command in commands {
+            self.run(&ui.ctx().clone(), command);
+        }
         let colors = &self.style.colors;
         let fill = colors.background.gamma_multiply(colors.background_opacity);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(fill)).show(ui, |ui| {
@@ -1347,6 +1375,58 @@ mod tests {
 
         h.click_close("third");
         assert_eq!(labels(&h), ["second"]);
+    }
+
+    #[test]
+    fn a_selection_in_the_sidebar_shows_in_the_panes_in_the_same_frame() {
+        let mut h = Harness::new("same-frame");
+        h.rename("first");
+        h.press(CMD, Key::T);
+        // Only the panes that are drawn follow the font size.
+        let old = h.size(1);
+        h.press(CMD, Key::Plus);
+        assert_eq!(h.size(1), old);
+        let row = h.row("first");
+        // `click` ends with the frame that releases the button.
+        h.click(row);
+        assert_eq!(h.active(), (0, 0));
+        assert_ne!(h.size(1), old, "the pane was not drawn in the frame of the click");
+    }
+
+    #[test]
+    fn sidebar_focuses_and_renames_agents() {
+        let mut h = Harness::new("sidebar-agent");
+        h.run_claude();
+        h.press(SHIFT_CMD, Key::R);
+        h.enter("helper");
+        h.press(CMD, Key::T);
+        assert_eq!(h.active(), (1, 0));
+
+        // Below its workspace.
+        let row = h.row("helper");
+        h.click(row);
+        assert_eq!(h.active(), (0, 0));
+
+        // In the list of agents, which comes last.
+        h.press(CMD, Key::Num2);
+        h.frame(vec![]);
+        let row = h.texts.iter().rfind(|(text, rect)| text == "helper" && rect.right() < 300.0).unwrap().1.center();
+        h.click(row);
+        assert_eq!((h.active(), h.app.rename.is_some()), ((0, 0), false));
+        h.click_again(row);
+        assert!(h.app.rename.is_some(), "a double click starts renaming");
+        h.frame(vec![]);
+        h.enter("other");
+        assert!(h.app.rename.is_none());
+        assert_eq!(h.app.model.active_pane().unwrap().agent_name.as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn sidebar_opens_a_terminal() {
+        let mut h = Harness::new("sidebar-open");
+        let plus = h.row("+");
+        h.click(plus);
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2]], (1, 0)));
     }
 
     #[test]

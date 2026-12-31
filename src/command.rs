@@ -2,9 +2,18 @@
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 
+use crate::model::{TermId, WsId};
+
+/// Something in the sidebar that has a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Target {
+    Workspace(WsId),
+    Pane(TermId),
+}
+
 /// Run by `App::run`. Those about the active pane or workspace mean the one that is active when they run,
 /// because an earlier command of the same frame can change it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     /// Opens a terminal in a new workspace, in the directory of the active pane.
     Open,
@@ -14,12 +23,20 @@ pub enum Command {
     Split,
     /// Closes the active pane.
     Close,
+    /// Closes a workspace with all its panes.
+    CloseWorkspace(WsId),
     /// Starts renaming the agent in the active pane, if there is one.
     RenameAgent,
     /// Starts renaming the active workspace.
     RenameWorkspace,
+    /// Lets the user type a new name in the sidebar.
+    StartRename(Target),
+    /// Gives the name the user typed. An empty one restores the automatic name.
+    SetName(Target, String),
     /// Selects the workspace at this index.
     Select(usize),
+    /// Selects this pane and its workspace.
+    Focus(TermId),
     CycleWorkspace(isize),
     CyclePane(isize),
     /// Changes the font size by this many points.
