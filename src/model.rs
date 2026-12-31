@@ -173,11 +173,16 @@ fn clean(name: &str) -> Option<String> {
 impl Model {
     /// New terminal: creates a tab at the end of the section, or outside any, and puts the terminal in it.
     pub fn open_in_new_tab(&mut self, id: TermId, auto_name: &str, section: Option<SectionId>) {
-        self.next_tab += 1;
-        let (auto_name, panes) = (auto_name.to_owned(), vec![Pane::new(id)]);
-        self.tabs.push(Tab { id: self.next_tab, name: None, auto_name, panes, active: 0, section });
+        self.add_tab(Pane::new(id), auto_name, section);
         self.sort_tabs();
         self.focus(id);
+    }
+
+    /// Adds a tab after all others. The caller has to sort them.
+    fn add_tab(&mut self, pane: Pane, auto_name: &str, section: Option<SectionId>) {
+        self.next_tab += 1;
+        let auto_name = auto_name.to_owned();
+        self.tabs.push(Tab { id: self.next_tab, name: None, auto_name, panes: vec![pane], active: 0, section });
     }
 
     /// Puts the tabs in the order of `tree`. The active tab stays active.
@@ -272,8 +277,49 @@ impl Model {
         self.sort_tabs();
     }
 
+    /// Makes a pane the rightmost one of another tab, as wide as the panes there are on average.
+    /// The active pane stays active. Does nothing if the pane or the tab is gone, or if it is in that tab already.
+    pub fn move_pane(&mut self, id: TermId, to: TabId) {
+        if self.tab(to).is_none() || self.tab_with(id).is_none_or(|tab| tab.id == to) {
+            return;
+        }
+        let active = self.active_term();
+        let Some(mut pane) = self.take_pane(id) else { return };
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == to) {
+            pane.width = tab.panes.iter().map(|p| p.width).sum::<f32>() / tab.panes.len() as f32;
+            tab.panes.push(pane);
+        }
+        if let Some(active) = active {
+            self.focus(active);
+        }
+    }
+
+    /// Moves a pane to a new tab at the end of the section, or outside any. The active pane stays active.
+    /// A pane that is alone takes its tab along, which keeps the name of the tab.
+    pub fn move_pane_to_new_tab(&mut self, id: TermId, auto_name: &str, section: Option<SectionId>) {
+        let Some(tab) = self.tab_with(id) else { return };
+        if tab.panes.len() == 1 {
+            return self.move_tab(tab.id, section, None);
+        }
+        if section.is_some_and(|s| self.section(s).is_none()) {
+            return;
+        }
+        let active = self.active_term();
+        let Some(pane) = self.take_pane(id) else { return };
+        self.add_tab(Pane { width: 1.0, ..pane }, auto_name, section);
+        if let Some(active) = active {
+            self.focus(active);
+        }
+        self.sort_tabs();
+    }
+
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
         self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    /// The tab that holds this pane.
+    pub fn tab_with(&self, id: TermId) -> Option<&Tab> {
+        self.find(id).map(|(t, _)| &self.tabs[t])
     }
 
     /// The tab shown after this one in the same section.
@@ -425,9 +471,14 @@ impl Model {
     }
 
     pub fn close(&mut self, id: TermId) {
-        let Some((t, p)) = self.find(id) else { return };
+        self.take_pane(id);
+    }
+
+    /// Removes a pane, and its tab if that was the last one.
+    fn take_pane(&mut self, id: TermId) -> Option<Pane> {
+        let (t, p) = self.find(id)?;
         let tab = &mut self.tabs[t];
-        tab.panes.remove(p);
+        let pane = tab.panes.remove(p);
         if tab.active > p || (tab.active == tab.panes.len() && tab.active > 0) {
             tab.active -= 1;
         }
@@ -437,6 +488,7 @@ impl Model {
                 self.active -= 1;
             }
         }
+        Some(pane)
     }
 
     pub fn select(&mut self, index: usize) {
@@ -664,6 +716,74 @@ mod tests {
             }
         }
         assert_eq!((m.tab_after(1), m.tab_after(2), m.tab_after(4), m.tab_after(5)), (Some(2), None, Some(5), None));
+    }
+
+    #[test]
+    fn moving_a_pane_keeps_the_active_one() {
+        // The panes 1, 2 and 3 are in a tab of the section `a`, 4 and 5 in one outside, and 6 in another one.
+        let model = |active| {
+            let mut m = Model::default();
+            let a = m.add_section(None, "a");
+            m.open_in_new_tab(1, "x", Some(a));
+            m.split_active(2);
+            m.split_active(3);
+            m.open_in_new_tab(4, "x", None);
+            m.split_active(5);
+            m.open_in_new_tab(6, "x", None);
+            for (id, width) in [(4, 3.0), (5, 1.0)] {
+                m.pane_mut(id).unwrap().width = width;
+            }
+            m.focus(4);
+            m.focus(active);
+            m
+        };
+        for active in 1..=6 {
+            let check = |m: &Model, expected: &[&[TermId]]| {
+                assert_eq!(ids(m), expected);
+                assert_eq!(m.active_term(), Some(active));
+                assert!(m.tabs.iter().all(|tab| tab.active < tab.panes.len()));
+            };
+            for id in 1..=3 {
+                let mut m = model(active);
+                m.pane_mut(id).unwrap().agent_name = Some("helper".into());
+                m.move_pane(id, m.tabs[1].id);
+                let rest: Vec<_> = (1..=3).filter(|&other| other != id).collect();
+                check(&m, &[&rest, &[4, 5, id], &[6]]);
+                let pane = m.pane_mut(id).unwrap();
+                assert_eq!((pane.width, pane.agent_name.as_deref()), (2.0, Some("helper")));
+                if ![5, id].contains(&active) {
+                    assert_eq!(m.tabs[1].active, 0, "the tab still remembers its pane");
+                }
+            }
+
+            // The last pane of its tab.
+            let mut m = model(active);
+            m.move_pane(6, m.tabs[0].id);
+            check(&m, &[&[1, 2, 3, 6], &[4, 5]]);
+
+            let mut m = model(active);
+            let a = m.tabs[0].section;
+            m.move_pane_to_new_tab(4, "new", a);
+            check(&m, &[&[1, 2, 3], &[4], &[5], &[6]]);
+            assert_eq!((m.tabs[1].section, m.tabs[1].label(), m.tabs[1].panes[0].width), (a, "new", 1.0));
+            m.move_pane_to_new_tab(1, "new", None);
+            check(&m, &[&[2, 3], &[4], &[5], &[6], &[1]]);
+            // A tab that moves as a whole keeps its name.
+            let tab = m.tabs[1].id;
+            m.rename_tab(tab, "mine");
+            m.move_pane_to_new_tab(4, "new", None);
+            check(&m, &[&[2, 3], &[5], &[6], &[1], &[4]]);
+            assert_eq!((m.tabs[4].id, m.tabs[4].label(), m.tabs[4].section), (tab, "mine", None));
+
+            // To where it is, and to or from what does not exist.
+            let mut m = model(active);
+            m.move_pane(1, m.tabs[0].id);
+            m.move_pane(1, 99);
+            m.move_pane(99, m.tabs[0].id);
+            m.move_pane_to_new_tab(1, "new", Some(99));
+            m.move_pane_to_new_tab(99, "new", None);
+            check(&m, &[&[1, 2, 3], &[4, 5], &[6]]);
+        }
     }
 
     #[test]

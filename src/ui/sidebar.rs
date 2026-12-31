@@ -7,11 +7,15 @@ use eframe::egui::{
 
 use crate::app::command::{Command, Destination, Target};
 use crate::i18n::t;
-use crate::model::{Item, Model, Place, Section, Status, Tab};
+use crate::model::{Item, Model, Pane, Place, Section, Status, Tab};
+use crate::process;
 use crate::style::Colors;
 
 /// How far a level of the tree is moved to the right. Lines up with the folder of the section above.
 const INDENT: f32 = 14.0;
+
+/// Height of a row without details.
+const ROW_HEIGHT: f32 = 22.0;
 
 /// Near the ends of the list, dragging scrolls it. The height of that area, and of the empty space that shows
 /// at the end of a long list to drop things on.
@@ -36,7 +40,7 @@ impl Rename {
     }
 }
 
-/// Where a section or tab is in the list. Includes the agents below a tab.
+/// Where a section or tab is in the list. Includes the panes below a tab.
 struct Row {
     target: Target,
     depth: usize,
@@ -47,7 +51,7 @@ struct Row {
 enum Hint {
     /// Between two rows: the left end of the line.
     Line(Pos2),
-    /// Inside the section with this row.
+    /// Inside the section or tab with this row.
     Into(Rect),
 }
 
@@ -57,7 +61,7 @@ pub struct Sidebar<'a> {
     colors: &'a Colors,
     close_armed: Option<Target>,
     rename: &'a mut Option<Rename>,
-    /// The section or tab being dragged. egui keeps it until the button is released or Escape is pressed.
+    /// The section, tab or pane being dragged. egui keeps it until the button is released or Escape is pressed.
     dragged: Option<Target>,
     commands: Vec<Command>,
 }
@@ -77,7 +81,8 @@ impl<'a> Sidebar<'a> {
         let gone = match self.dragged {
             Some(Target::Section(id)) => self.model.section(id).is_none(),
             Some(Target::Tab(id)) => self.model.tab(id).is_none(),
-            Some(Target::Pane(_)) | None => false,
+            Some(Target::Pane(id)) => self.model.tab_with(id).is_none(),
+            None => false,
         };
         if gone {
             DragAndDrop::clear_payload(ui.ctx());
@@ -130,7 +135,7 @@ impl<'a> Sidebar<'a> {
                         Item::Section(section) => self.section(ui, section),
                         Item::Tab(i, tab) => {
                             self.tab(ui, i, tab);
-                            self.tab_agents(ui, tab);
+                            self.tab_panes(ui, tab);
                         }
                     }
                 });
@@ -203,6 +208,12 @@ impl<'a> Sidebar<'a> {
                         Target::Section(section) => (Some(section), None, Hint::Into(row.rect)),
                         Target::Tab(other) if other != id => {
                             let section = self.model.tab(other)?.section;
+                            // Such a tab does not list its pane, so it stands in for it.
+                            if let [pane] = &self.model.tab(id)?.panes[..]
+                                && row.rect.shrink2(vec2(0.0, ROW_HEIGHT / 4.0)).y_range().contains(y)
+                            {
+                                return Some((Command::MovePane(pane.id, other), Hint::Into(row.rect)));
+                            }
                             if y < row.rect.center().y {
                                 (section, Some(other), above(row))
                             } else {
@@ -246,11 +257,21 @@ impl<'a> Sidebar<'a> {
                 };
                 Some((Command::MoveSection(id, parent, before), hint))
             }
-            Target::Pane(_) => None,
+            Target::Pane(id) => match row {
+                None => Some((Command::MovePaneToNewTab(id, None), end)),
+                Some(row) => {
+                    let command = match row.target {
+                        Target::Section(section) => Command::MovePaneToNewTab(id, Some(section)),
+                        Target::Tab(tab) if self.model.tab_with(id)?.id != tab => Command::MovePane(id, tab),
+                        Target::Tab(_) | Target::Pane(_) => return None,
+                    };
+                    Some((command, Hint::Into(row.rect)))
+                }
+            },
         }
     }
 
-    /// The row of a section or tab, which can be dragged.
+    /// The row of a section, tab or pane, which can be dragged.
     fn draggable_row(
         &self,
         ui: &mut Ui,
@@ -331,16 +352,25 @@ impl<'a> Sidebar<'a> {
         }
     }
 
-    /// Lists what runs in a tab, below its row. The details are in the list of agents.
-    fn tab_agents(&mut self, ui: &mut Ui, tab: &Tab) {
-        for pane in tab.panes.iter().filter(|p| p.agent) {
-            let (dot, status) = status_look(pane.status, self.colors);
-            let text =
-                [pane.agent_label(), status].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    /// Lists the panes of a tab below its row. A single pane shows only while Claude Code runs in it.
+    /// The details are in the list of agents.
+    fn tab_panes(&mut self, ui: &mut Ui, tab: &Tab) {
+        for pane in tab.panes.iter().filter(|p| p.agent || tab.panes.len() > 1) {
+            let target = Target::Pane(pane.id);
+            let (mark, text) = if pane.agent {
+                let (dot, status) = status_look(pane.status, self.colors);
+                let parts = [pane.agent_label(), status].into_iter().filter(|s| !s.is_empty());
+                ((Mark::Dot, dot), parts.collect::<Vec<_>>().join(" · "))
+            } else {
+                ((Mark::Shell, self.colors.muted), shell_label(pane))
+            };
             let name = RichText::new(text).small().color(self.colors.muted);
             let r = ui.horizontal(|ui| {
+                if self.dragged == Some(target) {
+                    ui.set_opacity(0.5);
+                }
                 ui.add_space(8.0);
-                row(ui, None, false, Some((Mark::Dot, dot)), name, None, Sense::click())
+                self.draggable_row(ui, target, false, Some(mark), name)
             });
             if r.inner.clicked() {
                 self.commands.push(Command::Focus(pane.id));
@@ -499,6 +529,14 @@ fn status_look(status: Option<Status>, colors: &Colors) -> (Color32, &'static st
     }
 }
 
+/// Name of a pane without an agent: its terminal title, or else its directory.
+fn shell_label(pane: &Pane) -> String {
+    match pane.title.as_str() {
+        "" => pane.cwd.as_deref().map_or_else(|| "~".into(), process::dir_name),
+        title => title.to_owned(),
+    }
+}
+
 /// Outline of a folder.
 fn folder(painter: &Painter, center: Pos2, stroke: Stroke) {
     let points = [(-5.0, -4.0), (-1.5, -4.0), (0.0, -2.5), (5.0, -2.5), (5.0, 4.0), (-5.0, 4.0)];
@@ -519,8 +557,10 @@ fn new_section_icon(painter: &Painter, center: Pos2, color: Color32) {
 enum Mark {
     /// A triangle that points down while the section is expanded, and a folder.
     Section { collapsed: bool },
-    /// In one of our panes.
+    /// An agent in one of our panes.
     Dot,
+    /// A pane without an agent: a prompt.
+    Shell,
     /// Two stacked sheets.
     Background,
     /// A window with a prompt.
@@ -544,6 +584,7 @@ impl Mark {
             Self::Dot => {
                 painter.circle_filled(center, 3.5, color);
             }
+            Self::Shell => prompt(painter, center, stroke),
             Self::Background => {
                 painter.rect_filled(Rect::from_min_max(at(-5.0, -1.5), at(2.0, 4.5)), 1.0, color);
                 painter.add(Shape::line(vec![at(-2.5, -4.0), at(4.5, -4.0), at(4.5, 2.0)], stroke));
@@ -551,11 +592,17 @@ impl Mark {
             Self::Terminal => {
                 let window = Rect::from_min_max(at(-5.5, -4.5), at(5.5, 4.5));
                 painter.rect_stroke(window, 1.5, stroke, egui::StrokeKind::Inside);
-                painter.add(Shape::line(vec![at(-2.5, -2.0), at(-0.5, 0.0), at(-2.5, 2.0)], stroke));
-                painter.line_segment([at(0.5, 2.0), at(3.0, 2.0)], stroke);
+                prompt(painter, center, stroke);
             }
         }
     }
+}
+
+/// `>_`
+fn prompt(painter: &Painter, center: Pos2, stroke: Stroke) {
+    let at = |x: f32, y: f32| center + vec2(x, y);
+    painter.add(Shape::line(vec![at(-2.5, -2.0), at(-0.5, 0.0), at(-2.5, 2.0)], stroke));
+    painter.line_segment([at(0.5, 2.0), at(3.0, 2.0)], stroke);
 }
 
 /// Points right while something is collapsed, and down while it shows.
@@ -593,7 +640,7 @@ fn row(
     sense: Sense,
 ) -> egui::Response {
     let detail = detail.filter(|(d, _)| !d.is_empty());
-    let height = if detail.is_some() { 36.0 } else { 22.0 };
+    let height = if detail.is_some() { 36.0 } else { ROW_HEIGHT };
     let (auto_id, rect) = ui.allocate_space(vec2(ui.available_width(), height));
     let response = ui.interact(rect, id.unwrap_or(auto_id), sense);
     if active || (response.hovered() && sense.senses_click()) {

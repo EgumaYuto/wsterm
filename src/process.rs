@@ -253,18 +253,22 @@ pub fn cwd(pid: i32) -> Option<PathBuf> {
 
 /// Automatic tab name: "repository (branch)" inside a Git repository.
 pub fn auto_name(dir: &Path) -> String {
-    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
     if let Some(root) = dir.ancestors().find(|p| p.join(".git").exists()) {
-        let repo = name(root).unwrap_or_default();
+        let repo = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
         return match branch(&root.join(".git")) {
             Some(b) if b != "main" && b != "master" => format!("{repo} ({b})"),
             _ => repo,
         };
     }
+    dir_name(dir)
+}
+
+/// Name of a directory, whether or not it is in a repository. Reads no files.
+pub fn dir_name(dir: &Path) -> String {
     if std::env::var_os("HOME").is_some_and(|h| Path::new(&h) == dir) {
         return "~".into();
     }
-    name(dir).unwrap_or_else(|| "/".into())
+    dir.file_name().map_or_else(|| "/".into(), |n| n.to_string_lossy().into_owned())
 }
 
 fn branch(dot_git: &Path) -> Option<String> {
