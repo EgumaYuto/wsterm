@@ -1,7 +1,7 @@
 //! The whole window: sidebar, panes and shortcuts.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -47,7 +47,15 @@ struct Rename {
     started: bool,
 }
 
+/// Directories that hold the files the app reads and writes. Tests use temporary ones.
+struct Paths {
+    /// Holds the configuration, the saved state and the first workspace. None if `HOME` is not set.
+    home: Option<PathBuf>,
+    claude: Option<PathBuf>,
+}
+
 pub struct App {
+    paths: Paths,
     model: Model,
     sessions: HashMap<TermId, Session>,
     views: HashMap<TermId, TermView>,
@@ -84,10 +92,17 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        Self::start(&cc.egui_ctx, Paths { home, claude: process::claude_dir() })
+    }
+
+    /// Needs no window, so that tests can call it.
+    fn start(ctx: &egui::Context, paths: Paths) -> Self {
         // Use Cmd +/- for the terminal font size, not to zoom the whole window.
-        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let (tx, rx) = mpsc::channel();
         let mut app = Self {
+            paths,
             model: Model::default(),
             sessions: HashMap::new(),
             views: HashMap::new(),
@@ -112,18 +127,18 @@ impl App {
             update_armed: None,
             relaunch: false,
         };
-        app.apply_style(&cc.egui_ctx, Style::default(), true);
-        app.reload_config(&cc.egui_ctx);
-        app.restore(&cc.egui_ctx);
+        app.apply_style(ctx, Style::default(), true);
+        app.reload_config(ctx);
+        app.restore(ctx);
         // Only the instance that owns the state updates, so that two never replace the app at once.
         if app.store.is_some() {
-            let wake = cc.egui_ctx.clone();
+            let wake = ctx.clone();
             app.updater = Updater::start(app.style.update.auto, move || wake.request_repaint());
         }
         if !app.model.workspaces.is_empty() {
             return app;
         }
-        app.open(&cc.egui_ctx, first_dir(), true);
+        app.open(ctx, app.paths.home.as_deref().map(first_dir), true);
         app
     }
 
@@ -132,7 +147,7 @@ impl App {
         if self.unsaved_style {
             return;
         }
-        let text = match style::read() {
+        let text = match style::read(self.paths.home.as_deref()) {
             Ok(text) => text,
             Err(e) => {
                 self.config_error = Some(t!("error.config_read", error = e));
@@ -219,7 +234,7 @@ impl App {
             self.save_style();
         }
         if response.open_file
-            && let Err(e) = style::open_in_editor()
+            && let Err(e) = style::open_in_editor(self.paths.home.as_deref())
         {
             self.error = Some(t!("error.config_open", error = e));
         }
@@ -227,7 +242,7 @@ impl App {
 
     fn save_style(&mut self) {
         self.unsaved_style = false;
-        match style::write(&self.style) {
+        match style::write(self.paths.home.as_deref(), &self.style) {
             Ok(text) => self.config = Some(text),
             Err(e) => self.error = Some(t!("error.settings_save", error = e)),
         }
@@ -244,7 +259,7 @@ impl App {
 
     /// Reopens the previous workspaces. Shells start fresh, and Claude Code resumes its sessions.
     fn restore(&mut self, ctx: &egui::Context) {
-        let state = match Store::default_dir().map(|dir| Store::open(&dir)) {
+        let state = match self.paths.home.as_deref().map(|home| Store::open(&Store::dir_in(home))) {
             Some(Ok(Some(store))) => self.store.insert(store).load(),
             Some(Err(e)) => Err(e),
             Some(Ok(None)) | None => return,
@@ -297,7 +312,8 @@ impl App {
 
     /// Types the command into the shell, so that aliases work and the shell remains after Claude Code exits.
     fn resume(&mut self, id: TermId, session: Option<String>) {
-        let Some(command) = session.as_deref().and_then(process::resume_command) else { return };
+        let command = self.paths.claude.as_deref().zip(session.as_deref());
+        let Some(command) = command.and_then(|(dir, id)| process::resume_command_in(dir, id)) else { return };
         if let (Some(pane), Some(s)) = (self.model.pane_mut(id), self.sessions.get(&id)) {
             s.write(format!("{command}\r").into_bytes());
             pane.session = session;
@@ -443,7 +459,8 @@ impl App {
             let agent = process::is_claude(&argv);
             self.model.set_agent(id, agent, name.as_deref().unwrap_or("workspace"));
             if let Some(pane) = self.model.pane_mut(id) {
-                let session = if agent { process::claude_session(pid) } else { None };
+                let claude = self.paths.claude.as_deref().filter(|_| agent);
+                let session = claude.and_then(|dir| process::session_in(dir, pid));
                 pane.status = session.as_ref().and_then(|s| s.1);
                 pane.set_session(session.map(|s| s.0));
             }
@@ -824,10 +841,9 @@ impl App {
 }
 
 /// Where the first workspace opens when there is nothing to restore: `~/.cabostty/ws`, created if missing.
-fn first_dir() -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
+fn first_dir(home: &Path) -> PathBuf {
     let dir = home.join(".cabostty/ws");
-    Some(if std::fs::create_dir_all(&dir).is_ok() { dir } else { home })
+    if std::fs::create_dir_all(&dir).is_ok() { dir } else { home.to_owned() }
 }
 
 /// Dot color and text for what an agent is doing.
@@ -870,13 +886,10 @@ fn row(
     response
 }
 
-impl eframe::App for App {
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        // Only the panels paint a background, so that what is behind the window shows through.
-        [0.0; 4]
-    }
-
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+/// The parts of a frame, without `eframe::Frame` so that tests can call them.
+impl App {
+    /// Handles events, polling and shortcuts, before drawing.
+    fn step(&mut self, ctx: &egui::Context) {
         self.drain_events(ctx);
         self.handle_updates();
         if self.last_poll.elapsed() >= POLL {
@@ -893,6 +906,43 @@ impl eframe::App for App {
             self.save();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+    }
+
+    /// Draws the window.
+    fn show(&mut self, ui: &mut Ui) {
+        // Decide this before the sidebar, so the Enter that confirms a name
+        // does not reach the terminal in the same frame.
+        let focused = self.rename.is_none();
+        let title = self.model.workspaces.get(self.model.active).map_or_else(String::new, |ws| ws.label().to_owned());
+        let fill = ui.visuals().panel_fill;
+        view::title_bar(ui, &title, fill, self.style.colors.muted, |ui| self.update_button(ui));
+        self.settings_window(&ui.ctx().clone());
+        // When the configured width changes, forget the width set by dragging.
+        let width = self.style.layout.sidebar_width;
+        egui::Panel::left(egui::Id::unique(("sidebar", width.to_bits())))
+            .default_size(width)
+            .show(ui, |ui| self.sidebar(ui));
+        let colors = &self.style.colors;
+        let fill = colors.background.gamma_multiply(colors.background_opacity);
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(fill)).show(ui, |ui| {
+            self.notices(ui);
+            self.panes(ui, focused);
+        });
+    }
+}
+
+impl eframe::App for App {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // Only the panels paint a background, so that what is behind the window shows through.
+        [0.0; 4]
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.step(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
     }
 
     fn on_exit(&mut self) {
@@ -912,25 +962,41 @@ impl eframe::App for App {
             }
         }
     }
+}
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        // Decide this before the sidebar, so the Enter that confirms a name
-        // does not reach the terminal in the same frame.
-        let focused = self.rename.is_none();
-        let title = self.model.workspaces.get(self.model.active).map_or_else(String::new, |ws| ws.label().to_owned());
-        let fill = ui.visuals().panel_fill;
-        view::title_bar(ui, &title, fill, self.style.colors.muted, |ui| self.update_button(ui));
-        self.settings_window(&ui.ctx().clone());
-        // When the configured width changes, forget the width set by dragging.
-        let width = self.style.layout.sidebar_width;
-        egui::Panel::left(egui::Id::unique(("sidebar", width.to_bits())))
-            .default_size(width)
-            .show(ui, |ui| self.sidebar(ui));
-        let colors = &self.style.colors;
-        let fill = colors.background.gamma_multiply(colors.background_opacity);
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(fill)).show(ui, |ui| {
-            self.notices(ui);
-            self.panes(ui, focused);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs the app without a window, on a temporary home directory.
+    #[test]
+    fn starts_with_one_workspace() {
+        let home = std::env::temp_dir().join(format!("cabostty-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join(".config/cabostty")).unwrap();
+        std::fs::write(home.join(".config/cabostty/config.toml"), "[font]\nsize = 20").unwrap();
+
+        let ctx = egui::Context::default();
+        let paths = Paths { home: Some(home.clone()), claude: Some(home.join(".claude")) };
+        let mut app = App::start(&ctx, paths);
+        assert_eq!(app.model.workspaces.len(), 1);
+        assert_eq!(app.model.active_pane().unwrap().cwd, Some(home.join(".cabostty/ws")));
+        assert_eq!(app.style.font.size, 20.0, "the configuration must come from the given home");
+
+        // Make the first frame poll, which also saves the state.
+        app.last_poll -= POLL;
+        let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1100.0, 700.0)));
+        let raw = egui::RawInput { screen_rect, ..Default::default() };
+        let mut output = ctx.run_ui(raw, |ui| {
+            app.step(ui.ctx());
+            app.show(ui);
         });
+        output.textures_delta.clear();
+
+        assert_eq!(app.model.workspaces.len(), 1);
+        assert_eq!((&app.error, &app.config_error), (&None, &None));
+        assert!(home.join("Library/Application Support/cabostty/state.json").is_file());
+        drop(app);
+        std::fs::remove_dir_all(home).unwrap();
     }
 }

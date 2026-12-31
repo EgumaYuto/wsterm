@@ -52,18 +52,15 @@ pub fn is_claude(cmd: &[String]) -> bool {
         && (is(2) || cmd.get(2).is_some_and(|a| a.contains("/claude-code/")))
 }
 
-fn claude_dir() -> Option<PathBuf> {
+/// Where Claude Code keeps its files.
+pub fn claude_dir() -> Option<PathBuf> {
     let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
     dir.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".claude")))
 }
 
 /// Session that the Claude Code process `pid` has open now, and what it is doing.
-pub fn claude_session(pid: i32) -> Option<(String, Option<Status>)> {
-    session_in(&claude_dir()?, pid)
-}
-
 /// Claude Code describes each running process in sessions/<pid>.json.
-fn session_in(claude_dir: &Path, pid: i32) -> Option<(String, Option<Status>)> {
+pub fn session_in(claude_dir: &Path, pid: i32) -> Option<(String, Option<Status>)> {
     let text = fs::read(claude_dir.join(format!("sessions/{pid}.json"))).ok()?;
     let info: serde_json::Value = serde_json::from_slice(&text).ok()?;
     let id = info.get("sessionId")?.as_str()?;
@@ -82,11 +79,7 @@ fn is_session_id(id: &str) -> bool {
 }
 
 /// Shell command that reopens a session.
-pub fn resume_command(id: &str) -> Option<String> {
-    resume_command_in(&claude_dir()?, id)
-}
-
-fn resume_command_in(claude_dir: &Path, id: &str) -> Option<String> {
+pub fn resume_command_in(claude_dir: &Path, id: &str) -> Option<String> {
     if !is_session_id(id) {
         return None;
     }

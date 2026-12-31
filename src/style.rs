@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::Color32;
 use serde::{Deserialize, Deserializer, de::Error};
@@ -170,21 +170,21 @@ pub fn parse(text: &str) -> Result<Style, String> {
     Ok(style)
 }
 
-fn path() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("HOME")?).join(".config/cabostty/config.toml"))
+fn path_in(home: &Path) -> PathBuf {
+    home.join(".config/cabostty/config.toml")
 }
 
 /// Contents of the configuration file. Empty (all defaults) if there is none.
-pub fn read() -> io::Result<String> {
-    match path().map(fs::read_to_string) {
+pub fn read(home: Option<&Path>) -> io::Result<String> {
+    match home.map(path_in).map(fs::read_to_string) {
         Some(Err(e)) if e.kind() != io::ErrorKind::NotFound => Err(e),
         Some(Ok(text)) => Ok(text),
         _ => Ok(String::new()),
     }
 }
 
-fn create_if_missing() -> io::Result<PathBuf> {
-    let path = path().ok_or_else(|| io::Error::other(t!("error.no_home")))?;
+fn create_if_missing(home: Option<&Path>) -> io::Result<PathBuf> {
+    let path = home.map(path_in).ok_or_else(|| io::Error::other(t!("error.no_home")))?;
     fs::create_dir_all(path.parent().unwrap())?;
     match fs::File::create_new(&path) {
         Ok(mut file) => file.write_all(TEMPLATE.as_bytes())?,
@@ -195,15 +195,15 @@ fn create_if_missing() -> io::Result<PathBuf> {
 }
 
 /// Opens the configuration file in the default text editor, creating it from the template if needed.
-pub fn open_in_editor() -> io::Result<()> {
-    let path = create_if_missing()?;
+pub fn open_in_editor(home: Option<&Path>) -> io::Result<()> {
+    let path = create_if_missing(home)?;
     let status = std::process::Command::new("/usr/bin/open").arg("-t").arg(&path).status()?;
     if status.success() { Ok(()) } else { Err(io::Error::other(t!("error.open_file", path = path.display()))) }
 }
 
 /// Saves `style` to the configuration file and returns the new contents.
-pub fn write(style: &Style) -> io::Result<String> {
-    let path = create_if_missing()?;
+pub fn write(home: Option<&Path>, style: &Style) -> io::Result<String> {
+    let path = create_if_missing(home)?;
     let text = edit(&fs::read_to_string(&path)?, style).map_err(io::Error::other)?;
     // Write in place instead of renaming, because the file may be a symlink into a dotfiles repository.
     fs::write(&path, &text)?;
