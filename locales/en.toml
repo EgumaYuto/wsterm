@@ -21,6 +21,7 @@ open_file = "cannot open {path}"
 [sidebar]
 workspaces = "Workspaces"
 agents = "Agents"
+other_agents = "Other agents ({count})"
 close_workspace = "Close the workspace"
 new_terminal = "New terminal (⌘T)"
 open_directory = "Open a directory (⌘O)"
@@ -36,6 +37,8 @@ close_workspace = "Claude Code is running in this workspace. Click × again to c
 working = "Working"
 waiting = "Needs your answer"
 idle = "Idle"
+background = "Background"
+terminal = "Another terminal"
 
 [update]
 button = "Update"

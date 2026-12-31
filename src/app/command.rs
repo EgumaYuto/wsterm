@@ -39,6 +39,8 @@ pub enum Command {
     Focus(TermId),
     CycleWorkspace(isize),
     CyclePane(isize),
+    /// Collapses the list of agents outside cabostty, or shows it again.
+    ToggleOthers,
     /// Sets the shares of the width of these panes.
     SetWidths(Vec<(TermId, f32)>),
     /// Changes the font size by this many points.

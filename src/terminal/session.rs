@@ -2,9 +2,11 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ffi::CStr;
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 
@@ -16,6 +18,9 @@ use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::tty;
 
 use crate::model::TermId;
+
+/// `_IOC(IOC_OUT, 't', 83, 128)` in <sys/ttycom.h>. The libc crate does not have it.
+const TIOCPTYGNAME: libc::c_ulong = 0x4080_7453;
 
 #[derive(Clone)]
 pub struct Proxy {
@@ -71,8 +76,21 @@ impl From<Size> for WindowSize {
 pub struct Session {
     pub term: Arc<FairMutex<Term<Proxy>>>,
     pub size: Size,
+    /// Device number of the terminal, as in `process::Info`. None if macOS does not tell.
+    pub tty: Option<u32>,
     pty: EventLoopSender,
     master: File,
+}
+
+/// Device number of the terminal that programs see on the other side of `master`.
+fn tty_of(master: &File) -> Option<u32> {
+    let mut name = [0u8; 128];
+    // SAFETY: master is a valid fd, and TIOCPTYGNAME writes at most 128 bytes.
+    if unsafe { libc::ioctl(master.as_raw_fd(), TIOCPTYGNAME, name.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let path = CStr::from_bytes_until_nul(&name).ok()?.to_str().ok()?;
+    Some(std::fs::metadata(path).ok()?.rdev() as u32)
 }
 
 impl Session {
@@ -104,7 +122,7 @@ impl Session {
         let sender = event_loop.channel();
         let _ = proxy.pty.set(sender.clone());
         event_loop.spawn();
-        Ok(Self { term, size, pty: sender, master })
+        Ok(Self { term, size, tty: tty_of(&master), pty: sender, master })
     }
 
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {

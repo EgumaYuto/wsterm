@@ -15,6 +15,8 @@ pub struct State {
     pub active: usize,
     /// Offset from the configured font size (⌘+ / ⌘-).
     pub zoom: f32,
+    /// The list of agents outside cabostty is collapsed.
+    pub others_collapsed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -58,7 +60,7 @@ impl State {
                 .collect(),
             active: ws.active,
         });
-        Self { workspaces: workspaces.collect(), active: model.active, zoom }
+        Self { workspaces: workspaces.collect(), active: model.active, zoom, others_collapsed: model.others_collapsed }
     }
 }
 
@@ -164,7 +166,9 @@ mod tests {
         m.pane_mut(2).unwrap().cwd = Some("/tmp".into());
         m.pane_mut(2).unwrap().session = Some("s".into());
         m.select(0);
+        m.others_collapsed = true;
         let state = State::capture(&m, 2.0);
+        assert!(state.others_collapsed);
         assert_eq!(state.workspaces[0].panes[1].cwd.as_deref(), Some(Path::new("/tmp")));
         assert_eq!(state.workspaces[0].panes[1].session.as_deref(), Some("s"));
 
@@ -183,6 +187,7 @@ mod tests {
         let json = r#"{"workspaces":[{"tabs":[{"cwd":"/a"},{"cwd":"/b"}],"active":1}]}"#;
         let state: State = serde_json::from_str(json).unwrap();
         assert_eq!(state.workspaces[0].panes.iter().map(|p| p.width).collect::<Vec<_>>(), [1.0, 1.0]);
+        assert!(!state.others_collapsed);
     }
 
     #[test]
