@@ -1,0 +1,137 @@
+//! Saving the workspaces, and reopening them at the next start.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use eframe::egui;
+
+use super::App;
+use crate::i18n::t;
+use crate::model::TermId;
+use crate::process;
+use crate::state::{State, Store};
+
+/// The saved state on disk, if this instance owns it.
+#[derive(Default)]
+pub struct Storage {
+    /// None if another cabostty is using the state; then nothing is restored or saved.
+    store: Option<Store>,
+}
+
+impl Storage {
+    /// Takes the state unless another cabostty is using it. Empty if there is nothing to restore.
+    fn load(&mut self, home: Option<&Path>) -> Result<State, String> {
+        let Some(home) = home else { return Ok(State::default()) };
+        let state = Store::open(&Store::dir_in(home)).and_then(|store| match store {
+            Some(store) => self.store.insert(store).load(),
+            None => Ok(State::default()),
+        });
+        state.map_err(|e| t!("error.restore", error = e))
+    }
+
+    pub fn owned(&self) -> bool {
+        self.store.is_some()
+    }
+
+    fn save(&mut self, state: State) -> Result<(), String> {
+        let Some(store) = &mut self.store else { return Ok(()) };
+        store.save(state).map_err(|e| t!("error.save", error = e))
+    }
+}
+
+impl App {
+    /// Reopens the previous workspaces. Shells start fresh, and Claude Code resumes its sessions.
+    pub(super) fn restore(&mut self, ctx: &egui::Context) {
+        let state = self.storage.load(self.paths.home.as_deref()).unwrap_or_else(|e| {
+            self.error = Some(e);
+            State::default()
+        });
+        self.zoom = state.zoom;
+        let mut active = None;
+        for (i, saved) in state.workspaces.into_iter().enumerate() {
+            let mut opened = Vec::new();
+            let mut widths = Vec::new();
+            for pane in saved.panes {
+                let (cwd, exists) = remaining_dir(pane.cwd);
+                if let Some(id) = self.open(ctx, cwd, opened.is_empty()) {
+                    self.model.rename_agent(id, pane.agent_name.as_deref().unwrap_or_default());
+                    opened.push(id);
+                    widths.push((id, pane.width));
+                    // Claude Code finds a session only from the directory it belongs to.
+                    if self.config.style.claude.resume && exists {
+                        self.resume(id, pane.session);
+                    }
+                }
+            }
+            // Opening a pane halves the one before it, so set the widths once all are open.
+            for (id, width) in widths {
+                if let Some(pane) = self.model.pane_mut(id)
+                    && width.is_finite()
+                    && width > 0.0
+                {
+                    pane.width = width;
+                }
+            }
+            let Some(&id) = opened.get(saved.active).or(opened.last()) else { continue };
+            self.model.focus(id);
+            let ws = &mut self.model.workspaces[self.model.active];
+            ws.name = saved.name;
+            if let Some(dir) = &ws.panes[ws.active].cwd {
+                ws.auto_name = process::auto_name(dir);
+            }
+            if i == state.active {
+                active = Some(self.model.active);
+            }
+        }
+        self.model.select(active.unwrap_or(0));
+    }
+
+    /// Types the command into the shell, so that aliases work and the shell remains after Claude Code exits.
+    fn resume(&mut self, id: TermId, session: Option<String>) {
+        let command = self.paths.claude.as_deref().zip(session.as_deref());
+        let Some(command) = command.and_then(|(dir, id)| process::resume_command_in(dir, id)) else { return };
+        if let (Some(pane), Some(s)) = (self.model.pane_mut(id), self.sessions.get(&id)) {
+            s.write(format!("{command}\r").into_bytes());
+            pane.session = session;
+            pane.resuming = Some(Instant::now());
+        }
+    }
+
+    pub(super) fn save(&mut self) {
+        // Keep the previous state if we are empty only because no shell could start.
+        if self.model.workspaces.is_empty() && self.error.is_some() {
+            return;
+        }
+        if let Err(e) = self.storage.save(State::capture(&self.model, self.zoom)) {
+            self.error = Some(e);
+        }
+    }
+}
+
+/// Where the first workspace opens when there is nothing to restore: `~/.cabostty/ws`, created if missing.
+pub fn first_dir(home: &Path) -> PathBuf {
+    let dir = home.join(".cabostty/ws");
+    if std::fs::create_dir_all(&dir).is_ok() { dir } else { home.to_owned() }
+}
+
+/// Where to reopen a pane, and whether that is the saved directory.
+/// If the directory is gone, uses its closest remaining parent.
+fn remaining_dir(saved: Option<PathBuf>) -> (Option<PathBuf>, bool) {
+    let exists = saved.as_ref().is_some_and(|d| d.is_dir());
+    (saved.and_then(|d| d.ancestors().find(|p| p.is_dir()).map(PathBuf::from)), exists)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_directory_becomes_its_closest_remaining_parent() {
+        let dir = std::env::temp_dir().join(format!("cabostty-restore-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(remaining_dir(Some(dir.clone())), (Some(dir.clone()), true));
+        assert_eq!(remaining_dir(Some(dir.join("gone/deeper"))), (Some(dir.clone()), false));
+        assert_eq!(remaining_dir(None), (None, false));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
