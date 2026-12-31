@@ -54,9 +54,13 @@ With many tabs, you can group them into sections. The sidebar shows sections and
 
 A new section starts with its name being edited. Type a name and press Enter, or press Esc to keep the default one. Sections can be nested to any depth, and stay when they have no tabs.
 
+![A click on the folder with a plus adds a section, which is named “Work”. The same button on its row adds a section inside it, named “Web”. The + on that row opens a new tab there.](media/sections.en.webp)
+
 A new tab goes to the end of its section. ⌘T and ⌘O open it in the section of the active tab, or outside any section if that tab is in none. The buttons at the top of the sidebar, and background sessions of Claude Code, always open outside any section.
 
 A collapsed section hides its tabs and sections, and everything in them keeps running. While the active tab is hidden, the collapsed section that holds it is highlighted. The "Agents" list still shows every agent. Adding a section inside a collapsed one, or renaming a hidden tab with ⌘R, expands what is needed to show the name being edited.
+
+![A click collapses the section “Work”, which hides its two tabs and highlights it, because one of them is active. The agent in the other tab stays under “Agents”, where it changes from working to needing an answer. Another click expands the section.](media/collapse.en.webp)
 
 Deleting a section moves its tabs and sections up one level. It closes no tab and stops nothing, so cabostty does not ask first.
 
@@ -74,6 +78,10 @@ Drag a tab, a section or a pane in the sidebar to move it. A section moves with 
 A pane becomes the rightmost one of the tab, with the average width of the panes there. The panes it leaves behind fill the width of their tab, and a tab without panes disappears. A tab with a single pane does not list it, so drag the tab itself: dropped on the middle of another tab, its pane moves there. Dropped near the top or bottom edge, the tab goes before or after the other one.
 
 Press Esc while dragging to cancel. Dropping where nothing is shown, such as on the terminal, changes nothing. A section cannot go into itself or into a section it contains. Near the top or bottom of a long list, dragging scrolls it.
+
+![A tab is dragged above the other one in its section, with a line showing where it will go. Another tab is then dropped on the section, and at last a whole section is, each with an outline around the target.](media/move-tabs.en.webp)
+
+![A pane is dragged from its tab to another one, where it appears at the right with its text. It is then dropped on a section, where it gets a tab of its own.](media/move-panes.en.webp)
 
 Moving restarts no shell. A pane keeps its screen, scrollback and Claude Code session, and the active pane stays active, even if it is the one that moved. The numbers for ⌘1 to ⌘9 follow the new order.
 

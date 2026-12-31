@@ -4,6 +4,8 @@
 
 A macOS terminal for working alongside Claude Code.
 
+![The sidebar lists tabs, one of them in a section, and three running Claude Code agents with their status. One agent needs an answer, a click on it shows its question, and it goes back to work once answered.](docs/media/agents.en.webp)
+
 cabostty (kah-BOSS-tee) is named after kabosu, a green Japanese citrus, and tty.
 
 See [docs/usage.md](docs/usage.md) ([日本語](docs/usage.ja.md)) for a full guide.
