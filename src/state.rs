@@ -82,8 +82,8 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn default_dir() -> Option<PathBuf> {
-        Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/cabostty"))
+    pub fn dir_in(home: &Path) -> PathBuf {
+        home.join("Library/Application Support/cabostty")
     }
 
     /// Returns None if another cabostty is using it.
