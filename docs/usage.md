@@ -41,9 +41,8 @@ With nothing to restore, cabostty opens one workspace in `~/.cabostty/ws`, creat
 
 Run `claude` in any pane as usual. cabostty checks every terminal's foreground process about every 0.7 seconds:
 
-- If the pane is alone in its workspace, the workspace stays as it is.
-- If the workspace has other panes, the pane moves to a new workspace of its own, placed right after the old one. That way each agent gets its own entry in the sidebar.
-- An agent that starts in the background does not take the focus.
+- While Claude Code runs in a pane, the sidebar shows it below its workspace and in the "Agents" list.
+- The pane stays where it is when Claude Code starts or stops, and the focus does not change.
 
 The "Agents" list in the sidebar shows every running Claude Code by its workspace's name, or by the name you gave it. Below that are its status and the terminal title:
 

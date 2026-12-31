@@ -270,8 +270,8 @@ impl App {
             let cwd = process::cwd(pid);
             let name = cwd.as_deref().map(process::auto_name);
             let agent = process::is_claude(&argv);
-            self.model.set_agent(id, agent, name.as_deref().unwrap_or("workspace"));
             if let Some(pane) = self.model.pane_mut(id) {
+                pane.agent = agent;
                 let claude = self.paths.claude.as_deref().filter(|_| agent);
                 let session = claude.and_then(|dir| process::session_in(dir, pid));
                 let attached = process::attached(&running, &argv, &pane.title).filter(|_| agent);
@@ -927,6 +927,59 @@ mod tests {
         h.enter("other");
         assert!(h.app.rename.is_none());
         assert_eq!(h.app.model.active_pane().unwrap().agent_name.as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn an_agent_in_a_split_leaves_the_panes_as_they_are() {
+        let mut h = Harness::new("agent-split");
+        std::os::unix::fs::symlink("/bin/sleep", h.home.0.join("claude")).unwrap();
+        let claude = format!("'{}' 600\r", h.home.0.join("claude").display());
+        h.wait_for_shell();
+        for _ in 0..2 {
+            h.press(CMD, Key::D);
+            h.wait_for_shell();
+        }
+        h.rename("split");
+        h.press(CMD, Key::T);
+        h.wait_for_shell();
+        assert_eq!(h.ids(), [vec![1, 2, 3], vec![4]]);
+
+        // The agent runs in the middle pane, while the focus is there, next to it or in another workspace.
+        for focused in [2, 3, 4] {
+            h.app.model.focus(focused);
+            h.poll();
+            let layout = |app: &App| {
+                let of_pane = |p: &crate::model::Pane| (p.id, p.width);
+                let workspaces = app.model.workspaces.iter();
+                let workspaces = workspaces
+                    .map(|w| (w.id, w.label().to_owned(), w.active, w.panes.iter().map(of_pane).collect::<Vec<_>>()));
+                (app.model.active, workspaces.collect::<Vec<_>>())
+            };
+            let before = layout(&h.app);
+            assert_eq!(before.1[0].3, [(1, 0.5), (2, 0.25), (3, 0.25)]);
+            let agents = |app: &App| app.model.agents().map(|(_, p)| p.id).collect::<Vec<_>>();
+            for _ in 0..2 {
+                h.app.sessions[&2].write(claude.clone().into_bytes());
+                h.wait("claude started", |app| agents(app) == [2]);
+                h.poll();
+                assert_eq!(layout(&h.app), before, "after a start with the focus in {focused}");
+
+                // Below its workspace, and in the list of agents by the name of the workspace.
+                let y = |text: &str, last: bool| {
+                    let mut rows =
+                        h.texts.iter().filter(|(t, rect)| t == text && rect.right() < 300.0 && rect.top() > 28.0);
+                    let row = if last { rows.next_back() } else { rows.next() };
+                    row.unwrap_or_else(|| panic!("{text} is not in {:?}", h.texts)).1.top()
+                };
+                let rows = [y("split", false), y("Claude", false), y(t!("sidebar.agents"), false), y("split", true)];
+                assert!(rows.is_sorted_by(|a, b| a < b), "{rows:?}");
+
+                h.app.sessions[&2].write(b"\x03".to_vec());
+                h.wait("claude stopped", |app| agents(app).is_empty());
+                h.poll();
+                assert_eq!(layout(&h.app), before, "after a stop with the focus in {focused}");
+            }
+        }
     }
 
     /// Runs something that looks like Claude Code outside cabostty. Ends with the test.

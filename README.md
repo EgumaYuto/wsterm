@@ -80,7 +80,7 @@ mise exec -- cargo run --release
 
 ## Features
 
-- **[Automatic workspaces](docs/usage.md#workspaces-panes-and-agents)**: shells are grouped into workspaces named after the Git repository and branch, and each Claude Code gets a workspace of its own.
+- **[Automatic workspaces](docs/usage.md#workspaces-panes-and-agents)**: shells are grouped into workspaces named after the Git repository and branch, and the sidebar lists every running Claude Code.
 - **[Restoring](docs/usage.md#restoring-your-workspaces)**: your workspaces, panes and running Claude Code sessions come back at the next launch.
 - **[Updates](docs/usage.md#updates)**: new versions are downloaded in the background and installed when you quit.
 - **[Settings](docs/usage.md#settings)**: themes, fonts, layout and language, in a window or in a configuration file.
