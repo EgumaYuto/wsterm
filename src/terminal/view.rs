@@ -80,7 +80,7 @@ mod tests {
         let style = style::parse("").unwrap();
         let (tx, _rx) = mpsc::channel();
         let size = Size { cols: 80, rows: 24, cell_w: 8, cell_h: 16 };
-        let mut session = Session::spawn(1, None, size, tx, Arc::new(|| {})).unwrap();
+        let mut session = Session::spawn(1, None, None, size, tx, Arc::new(|| {})).unwrap();
         let mut view = TermView::default();
         let ctx = egui::Context::default();
         let frame = |session: &mut Session, view: &mut TermView, events: Vec<Event>| {
