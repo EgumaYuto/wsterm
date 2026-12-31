@@ -1,4 +1,4 @@
-//! The whole window: sidebar, panes and shortcuts.
+//! The whole window: sidebar and panes. Runs the commands.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 use alacritty_terminal::event::Event as TermEvent;
 use alacritty_terminal::vte::ansi::Rgb;
 use eframe::egui::text::{CCursor, CCursorRange};
-use eframe::egui::{self, Color32, Key, KeyboardShortcut, Modifiers, RichText, Sense, Ui, vec2};
+use eframe::egui::{self, Color32, Key, RichText, Sense, Ui, vec2};
 
+use crate::command::{self, Command};
 use crate::i18n::{self, t};
 use crate::model::{Model, Status, TermId, Workspace, WsId};
 use crate::process;
@@ -487,69 +488,42 @@ impl App {
         }
     }
 
-    fn shortcuts(&mut self, ctx: &egui::Context) {
-        let cmd = Modifiers::COMMAND;
-        let shift = cmd | Modifiers::SHIFT;
-        let hit = |m, k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
-
-        // consume_shortcut ignores extra Shift, so check the shortcuts with Shift first.
-        if hit(shift, Key::R) {
-            if let Some(pane) = self.model.active_pane().filter(|t| t.agent) {
-                self.start_rename(Target::Pane(pane.id));
+    /// The one place that runs commands.
+    fn run(&mut self, ctx: &egui::Context, command: Command) {
+        match command {
+            Command::Open => {
+                self.open(ctx, self.active_cwd(), true);
             }
-        } else if hit(cmd, Key::R)
-            && let Some(ws) = self.model.workspaces.get(self.model.active)
-        {
-            self.start_rename(Target::Workspace(ws.id));
-        }
-        if hit(shift, Key::CloseBracket) || hit(shift, Key::CloseCurlyBracket) {
-            self.model.cycle(1);
-        }
-        if hit(shift, Key::OpenBracket) || hit(shift, Key::OpenCurlyBracket) {
-            self.model.cycle(-1);
-        }
-        let option = cmd | Modifiers::ALT;
-        if hit(cmd, Key::CloseBracket) || hit(option, Key::ArrowRight) {
-            self.model.cycle_pane(1);
-        }
-        if hit(cmd, Key::OpenBracket) || hit(option, Key::ArrowLeft) {
-            self.model.cycle_pane(-1);
-        }
-        if hit(cmd, Key::T) {
-            self.open(ctx, self.active_cwd(), true);
-        }
-        if hit(cmd, Key::O) {
-            self.open_directory(ctx);
-        }
-        if hit(cmd, Key::D) {
-            self.open(ctx, self.active_cwd(), false);
-        }
-        if hit(cmd, Key::W)
-            && let Some(id) = self.model.active_term()
-        {
-            self.request_close(Target::Pane(id));
-        }
-        if hit(cmd, Key::Plus) || hit(cmd, Key::Equals) {
-            self.zoom_by(1.0);
-        }
-        if hit(cmd, Key::Minus) {
-            self.zoom_by(-1.0);
-        }
-        if hit(cmd, Key::Num0) {
-            self.zoom = 0.0;
-        }
-        if hit(cmd, Key::Comma) {
-            if self.settings.is_some() {
-                ctx.send_viewport_cmd_to(settings_id(), egui::ViewportCommand::Focus);
-            } else {
-                self.settings = Some(Settings::new());
+            Command::OpenDirectory => self.open_directory(ctx),
+            Command::Split => {
+                self.open(ctx, self.active_cwd(), false);
             }
-        }
-        let digits =
-            [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
-        for (i, key) in digits.into_iter().enumerate() {
-            if hit(cmd, key) {
-                self.model.select(i);
+            Command::Close => {
+                if let Some(id) = self.model.active_term() {
+                    self.request_close(Target::Pane(id));
+                }
+            }
+            Command::RenameAgent => {
+                if let Some(pane) = self.model.active_pane().filter(|t| t.agent) {
+                    self.start_rename(Target::Pane(pane.id));
+                }
+            }
+            Command::RenameWorkspace => {
+                if let Some(ws) = self.model.workspaces.get(self.model.active) {
+                    self.start_rename(Target::Workspace(ws.id));
+                }
+            }
+            Command::Select(index) => self.model.select(index),
+            Command::CycleWorkspace(step) => self.model.cycle(step),
+            Command::CyclePane(step) => self.model.cycle_pane(step),
+            Command::Zoom(step) => self.zoom_by(step),
+            Command::ResetZoom => self.zoom = 0.0,
+            Command::OpenSettings => {
+                if self.settings.is_some() {
+                    ctx.send_viewport_cmd_to(settings_id(), egui::ViewportCommand::Focus);
+                } else {
+                    self.settings = Some(Settings::new());
+                }
             }
         }
     }
@@ -914,7 +888,9 @@ impl App {
         }
         ctx.request_repaint_after(POLL);
         if self.rename.is_none() {
-            self.shortcuts(ctx);
+            for command in command::shortcuts(ctx) {
+                self.run(ctx, command);
+            }
         }
         if self.model.workspaces.is_empty() && self.error.is_none() {
             self.save();
@@ -982,7 +958,7 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::{Event, PointerButton, Pos2, Rect, Shape, pos2};
+    use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape, pos2};
 
     const CMD: Modifiers = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
     const SHIFT_CMD: Modifiers = Modifiers { shift: true, ..CMD };
@@ -1277,6 +1253,47 @@ mod tests {
             (SHIFT_CMD, Key::OpenBracket, (0, 0)),
             (SHIFT_CMD, Key::OpenCurlyBracket, (2, 2)),
         ]);
+    }
+
+    #[test]
+    fn shortcuts_of_one_frame_act_on_what_the_earlier_ones_did() {
+        let mut h = Harness::new("one-frame");
+        h.press(CMD, Key::T);
+        h.press(CMD, Key::D);
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2, 3]], (1, 1)));
+
+        // Opening comes before closing, so this closes the new terminal.
+        h.frame(vec![key_event(CMD, Key::W), key_event(CMD, Key::T)]);
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2, 3]], (1, 1)));
+        // Switching comes before splitting.
+        h.frame(vec![key_event(CMD, Key::D), key_event(SHIFT_CMD, Key::CloseBracket)]);
+        assert_eq!((h.ids(), h.active()), (vec![vec![1, 5], vec![2, 3]], (0, 1)));
+    }
+
+    #[test]
+    fn shortcuts_are_off_during_a_rename() {
+        let mut h = Harness::new("rename-shortcuts");
+        // Without an agent, there is nothing to rename.
+        h.press(SHIFT_CMD, Key::R);
+        assert!(h.app.rename.is_none());
+
+        // The rename starts first, but the other shortcuts of the frame still work.
+        h.frame(vec![key_event(CMD, Key::R), key_event(CMD, Key::T)]);
+        assert!(h.app.rename.is_some());
+        assert_eq!(h.ids(), [[1], [2]]);
+        for key in [Key::T, Key::D, Key::W, Key::Plus, Key::Num1, Key::Comma] {
+            h.press(CMD, key);
+        }
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2]], (1, 0)));
+        assert!(h.app.font_size() == 13.0 && h.app.settings.is_none() && h.app.rename.is_some());
+    }
+
+    #[test]
+    fn shortcut_opens_the_settings() {
+        let mut h = Harness::new("settings");
+        assert!(h.app.settings.is_none());
+        h.press(CMD, Key::Comma);
+        assert!(h.app.settings.is_some());
     }
 
     #[test]
