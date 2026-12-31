@@ -2,6 +2,7 @@
 
 mod command;
 mod config;
+mod updates;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ use eframe::egui::{self, Color32, Key, RichText, Sense, Ui, vec2};
 
 use self::command::{Command, Target};
 use self::config::Config;
+use self::updates::Updates;
 use crate::i18n::t;
 use crate::model::{Model, Status, TermId, Workspace};
 use crate::process;
@@ -22,20 +24,11 @@ use crate::session::{Session, Size};
 use crate::state::{State, Store};
 use crate::style;
 use crate::terminal::colors;
-use crate::ui::title_bar::title_bar;
-use crate::update::{self, Update, Updater};
+use crate::ui::title_bar::{title_bar, update_button};
+use crate::update::Updater;
 use crate::view::TermView;
 
 const POLL: Duration = Duration::from_millis(700);
-
-/// What the update button shows.
-enum UpdateState {
-    Idle,
-    Checking,
-    UpToDate(Instant),
-    Downloading(String),
-    Ready(Update),
-}
 
 /// A name being typed in the sidebar.
 struct Rename {
@@ -70,14 +63,7 @@ pub struct App {
     zoom: f32,
     /// None if another cabostty is using the state; then nothing is restored or saved.
     store: Option<Store>,
-    /// None if this instance cannot update the app.
-    updater: Option<Updater>,
-    update: UpdateState,
-    /// The user asked for the check in progress, so report it if it fails.
-    check_requested: bool,
-    /// When the user asked to update while an agent was running. A second click updates.
-    update_armed: Option<Instant>,
-    relaunch: bool,
+    updates: Updates,
 }
 
 impl App {
@@ -107,17 +93,13 @@ impl App {
             config,
             zoom: 0.0,
             store: None,
-            updater: None,
-            update: UpdateState::Idle,
-            check_requested: false,
-            update_armed: None,
-            relaunch: false,
+            updates: Updates::new(None),
         };
         app.restore(ctx);
         // Only the instance that owns the state updates, so that two never replace the app at once.
         if app.store.is_some() {
             let wake = ctx.clone();
-            app.updater = Updater::start(app.config.style.update.auto, move || wake.request_repaint());
+            app.updates = Updates::new(Updater::start(app.config.style.update.auto, move || wake.request_repaint()));
         }
         if !app.model.workspaces.is_empty() {
             return app;
@@ -405,75 +387,13 @@ impl App {
         }
     }
 
-    /// Paints the title bar behind the window buttons and shows the workspace name in it.
-    fn handle_updates(&mut self) {
-        let Some(updater) = &self.updater else { return };
-        while let Ok(event) = updater.events.try_recv() {
-            self.update = match event {
-                update::Event::Checking => UpdateState::Checking,
-                update::Event::UpToDate => UpdateState::UpToDate(Instant::now()),
-                update::Event::Downloading(version) => UpdateState::Downloading(version),
-                update::Event::Ready(update) => UpdateState::Ready(update),
-                update::Event::CheckFailed(e) => {
-                    // Being offline is normal, so report it only if the user asked.
-                    if self.check_requested {
-                        self.error = Some(t!("error.update_check", error = e));
-                    }
-                    UpdateState::Idle
-                }
-                update::Event::DownloadFailed(e) => {
-                    self.error = Some(t!("error.update", error = e));
-                    UpdateState::Idle
-                }
-            };
-            self.check_requested &= matches!(self.update, UpdateState::Checking);
-        }
-    }
-
     fn update_button(&mut self, ui: &mut Ui) {
-        const SHOWN: Duration = Duration::from_secs(5);
-        let Some(updater) = &self.updater else { return };
-        let armed = self.update_armed.is_some_and(|at| at.elapsed() < SHOWN);
-        let status = match &self.update {
-            UpdateState::Checking => Some(t!("update.checking").to_owned()),
-            UpdateState::UpToDate(at) if at.elapsed() < SHOWN => Some(t!("update.up_to_date").to_owned()),
-            UpdateState::Downloading(version) => Some(t!("update.downloading", version = version)),
-            _ => None,
-        };
-        let colors = &self.config.style.colors;
-        if let Some(status) = status {
-            ui.label(RichText::new(status).size(11.5).color(colors.muted));
-            return;
-        }
-        let ready = matches!(self.update, UpdateState::Ready(_));
-        let (label, hint) = match &self.update {
-            UpdateState::Ready(_) if armed => (t!("update.confirm"), t!("update.confirm_hint").to_owned()),
-            UpdateState::Ready(update) => (t!("update.button"), t!("update.install", version = update.version)),
-            _ => (t!("update.button"), t!("update.check", version = env!("CARGO_PKG_VERSION"))),
-        };
-        ui.spacing_mut().button_padding = vec2(9.0, 0.0);
-        ui.spacing_mut().interact_size.y = 18.0;
-        let button = egui::Button::new(RichText::new(label).size(11.5).color(colors.accent))
-            .fill(colors.accent.gamma_multiply(0.15))
-            .corner_radius(9.0);
-        let response = ui.add(button).on_hover_text(hint);
-        if ready {
-            // A notification dot, with a gap around it to stand out from the button.
-            let center = response.rect.right_top() + vec2(-2.0, 2.0);
-            ui.painter().circle_filled(center, 5.0, colors.sidebar);
-            ui.painter().circle_filled(center, 3.5, colors.ansi[1]);
-        }
-        if !response.clicked() {
+        let Some(button) = self.updates.button() else { return };
+        if !update_button(ui, button, &self.config.style.colors) {
             return;
         }
         let running = self.model.workspaces.iter().flat_map(|w| &w.panes).any(|t| t.agent);
-        if !ready {
-            self.check_requested = true;
-            updater.check();
-        } else if running && !armed {
-            self.update_armed = Some(Instant::now());
-        } else {
-            self.relaunch = true;
+        if self.updates.click(running) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
@@ -495,7 +415,7 @@ impl App {
             }
         }
         // The button is in the title bar, which full screen hides.
-        if matches!(self.update, UpdateState::Ready(_)) && ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+        if self.updates.ready() && ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
             self.update_button(ui);
         }
         if let Some(error) = &self.config.error {
@@ -767,7 +687,9 @@ impl App {
     /// Handles events, polling and shortcuts, before drawing.
     fn step(&mut self, ctx: &egui::Context) {
         self.drain_events(ctx);
-        self.handle_updates();
+        if let Some(e) = self.updates.handle_events() {
+            self.error = Some(e);
+        }
         if self.last_poll.elapsed() >= POLL {
             self.last_poll = Instant::now();
             self.config.reload(ctx, self.paths.home.as_deref());
@@ -848,22 +770,14 @@ impl eframe::App for App {
         }
         self.poll_processes();
         self.save();
-        if let UpdateState::Ready(update) = &self.update {
-            if let Err(e) = update.install() {
-                eprintln!("update failed: {e}");
-            }
-            if self.relaunch
-                && let Err(e) = update.relaunch_after_exit()
-            {
-                eprintln!("relaunch failed: {e}");
-            }
-        }
+        self.updates.install_on_exit();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::update::{self, Update};
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape, pos2};
 
     const CMD: Modifiers = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
@@ -1533,5 +1447,70 @@ mod tests {
         let pos = h.drag_font_size();
         h.release(pos);
         assert_eq!((&h.app.config.style, h.config_file()), (&style, file));
+    }
+
+    impl Harness {
+        /// Makes an update of `app` ready to install.
+        fn update_ready(&mut self, app: &Path) {
+            let (updater, events, _) = Updater::fake();
+            self.app.updates = Updates::new(Some(updater));
+            events.send(update::Event::Ready(Update::fake("9.9.9", app))).unwrap();
+            self.frame(vec![]);
+        }
+
+        fn click_text(&mut self, text: &str) {
+            let found = self.texts.iter().find(|(t, _)| t == text);
+            let pos = found.unwrap_or_else(|| panic!("{text} is not in {:?}", self.texts)).1.center();
+            self.click(pos);
+        }
+    }
+
+    #[test]
+    fn updating_quits_at_the_first_click_without_an_agent() {
+        let mut h = Harness::new("update");
+        h.update_ready(Path::new("/nonexistent/cabostty.app"));
+        assert!(!h.closing);
+        h.click_text(t!("update.button"));
+        assert!(h.closing);
+    }
+
+    #[test]
+    fn updating_takes_two_clicks_while_an_agent_runs() {
+        let mut h = Harness::new("update-agent");
+        h.run_claude();
+        h.update_ready(Path::new("/nonexistent/cabostty.app"));
+        h.click_text(t!("update.button"));
+        assert!(!h.closing, "the first click only asks");
+        h.frame(vec![]);
+        h.click_text(t!("update.confirm"));
+        assert!(h.closing);
+    }
+
+    #[test]
+    fn shows_an_error_of_the_updater() {
+        let mut h = Harness::new("update-error");
+        let (updater, events, _) = Updater::fake();
+        h.app.updates = Updates::new(Some(updater));
+        events.send(update::Event::DownloadFailed("disk full".into())).unwrap();
+        h.frame(vec![]);
+        assert_eq!(h.app.error, Some(t!("error.update", error = "disk full")));
+    }
+
+    #[test]
+    fn saves_the_state_before_installing_an_update() {
+        let mut h = Harness::new("update-exit");
+        // Let the update replace the directory of the state. A state saved after that would be in the new one.
+        let dir = Store::dir_in(&h.home.0);
+        let staged = dir.with_file_name(".cabostty-update").join("cabostty.app");
+        std::fs::create_dir_all(&staged).unwrap();
+        std::fs::write(staged.join("new"), "").unwrap();
+        h.update_ready(&dir);
+        h.rename("changed");
+        eframe::App::on_exit(&mut h.app);
+        assert!(dir.join("new").exists(), "the update is installed");
+        assert!(!dir.join("state.json").exists(), "the state was saved after the update was installed");
+        // Saving again writes nothing, so the change was saved on exit.
+        h.app.save();
+        assert!(!dir.join("state.json").exists(), "the state was not saved");
     }
 }

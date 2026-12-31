@@ -106,6 +106,14 @@ impl Updater {
     pub fn check(&self) {
         let _ = self.requests.send(());
     }
+
+    /// Checks nothing. Tests send the events and receive the requests to check.
+    #[cfg(test)]
+    pub fn fake() -> (Self, mpsc::Sender<Event>, mpsc::Receiver<()>) {
+        let (requests, requested) = mpsc::channel();
+        let (tx, events) = mpsc::channel();
+        (Self { requests, events }, tx, requested)
+    }
 }
 
 /// `/x/cabostty.app/Contents/MacOS/cabostty` -> `/x/cabostty.app`
@@ -197,6 +205,12 @@ fn unpack(zip: &Path, digest: &str, version: &str, staging: &Path) -> Result<(),
 }
 
 impl Update {
+    /// An update of `app` for tests, staged where `download` would put it.
+    #[cfg(test)]
+    pub fn fake(version: &str, app: &Path) -> Self {
+        Self { version: version.into(), app: app.to_owned(), staging: app.with_file_name(".cabostty-update") }
+    }
+
     /// Replaces the app. The running process keeps using the old files.
     pub fn install(&self) -> io::Result<()> {
         let old = self.staging.join("old.app");
