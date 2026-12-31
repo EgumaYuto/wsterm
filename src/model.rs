@@ -33,6 +33,16 @@ pub struct OtherAgent {
     pub label: String,
     pub status: Option<Status>,
     pub place: Place,
+    /// ID to open the session with. None if it cannot be opened in a pane.
+    pub job: Option<String>,
+    pub cwd: Option<PathBuf>,
+}
+
+/// A background session that a pane shows. It runs outside the pane and outlives it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Attached {
+    pub job: Option<String>,
+    pub name: Option<String>,
 }
 
 /// One terminal. The panes of a workspace are shown side by side.
@@ -49,9 +59,11 @@ pub struct Pane {
     pub cwd: Option<PathBuf>,
     /// Claude Code session running in this pane.
     pub session: Option<String>,
+    /// Background session shown in this pane, or about to be while `resuming` is set.
+    pub attached: Option<Attached>,
     /// None if Claude Code is not running or does not tell.
     pub status: Option<Status>,
-    /// When cabostty started resuming `session`. None once it runs.
+    /// When cabostty started resuming `session` or opening `attached`. None once Claude Code runs.
     pub resuming: Option<Instant>,
     /// Share of the width, relative to the other panes.
     pub width: f32,
@@ -66,26 +78,36 @@ impl Pane {
             title: String::new(),
             cwd: None,
             session: None,
+            attached: None,
             status: None,
             resuming: None,
             width: 1.0,
         }
     }
 
-    /// Records what runs in the foreground. `session` is the Claude Code session, if known.
-    pub fn set_session(&mut self, session: Option<String>) {
+    /// Records what runs in the foreground. `session` is the Claude Code session, if known, and `attached`
+    /// the background session it shows instead of one of its own.
+    pub fn set_session(&mut self, session: Option<String>, attached: Option<Attached>) {
         if self.agent {
             self.resuming = None;
             // The session can be unknown for a moment, such as right after Claude Code starts.
-            self.session = session.or(self.session.take());
+            // An attached one must not be resumed, because it still runs.
+            self.session = if attached.is_some() { None } else { session.or(self.session.take()) };
+            self.attached = attached;
         } else if self.resuming.is_none_or(|at| at.elapsed() > RESUME_TIMEOUT) {
             self.resuming = None;
             self.session = None;
+            self.attached = None;
         }
     }
 
+    /// Name set by the user, or else the one of the background session it shows.
+    pub fn own_name(&self) -> Option<&str> {
+        self.agent_name.as_deref().or_else(|| self.attached.as_ref()?.name.as_deref())
+    }
+
     pub fn agent_label(&self) -> &str {
-        self.agent_name.as_deref().unwrap_or("Claude")
+        self.own_name().unwrap_or("Claude")
     }
 }
 
@@ -165,6 +187,12 @@ impl Model {
     pub fn pane_mut(&mut self, id: TermId) -> Option<&mut Pane> {
         let (w, t) = self.find(id)?;
         Some(&mut self.workspaces[w].panes[t])
+    }
+
+    /// The pane that shows this background session, or is about to.
+    pub fn attached_to(&self, job: &str) -> Option<TermId> {
+        let shows = |p: &&Pane| p.attached.as_ref().is_some_and(|a| a.job.as_deref() == Some(job));
+        self.workspaces.iter().flat_map(|ws| &ws.panes).find(shows).map(|p| p.id)
     }
 
     pub fn active_pane(&self) -> Option<&Pane> {
@@ -329,20 +357,45 @@ mod tests {
         (pane.session, pane.resuming) = (Some("s1".into()), Some(Instant::now()));
         // The shell is still starting.
         m.set_agent(1, false, "a");
-        m.pane_mut(1).unwrap().set_session(None);
+        m.pane_mut(1).unwrap().set_session(None, None);
         assert_eq!(m.pane_mut(1).unwrap().session.as_deref(), Some("s1"));
 
         m.set_agent(1, true, "a");
-        m.pane_mut(1).unwrap().set_session(None);
+        m.pane_mut(1).unwrap().set_session(None, None);
         assert_eq!(ids(&m), [vec![1, 2]]);
         assert_eq!(m.pane_mut(1).unwrap().session.as_deref(), Some("s1"));
         // /clear starts another session in the same process.
-        m.pane_mut(1).unwrap().set_session(Some("s2".into()));
+        m.pane_mut(1).unwrap().set_session(Some("s2".into()), None);
         assert_eq!(m.pane_mut(1).unwrap().session.as_deref(), Some("s2"));
 
         m.set_agent(1, false, "a");
-        m.pane_mut(1).unwrap().set_session(None);
+        m.pane_mut(1).unwrap().set_session(None, None);
         assert_eq!(m.pane_mut(1).unwrap().session, None);
+    }
+
+    #[test]
+    fn a_pane_shows_a_background_session_until_claude_exits() {
+        let mut m = Model::default();
+        m.open_in_new_workspace(1, "a");
+        let review = Attached { job: Some("aaaa1111".into()), name: Some("Review".into()) };
+        let pane = m.pane_mut(1).unwrap();
+        (pane.attached, pane.resuming) = (Some(review.clone()), Some(Instant::now()));
+        // The shell is still starting.
+        pane.set_session(None, None);
+        assert_eq!(m.attached_to("aaaa1111"), Some(1));
+        assert_eq!(m.attached_to("bbbb2222"), None);
+
+        m.set_agent(1, true, "a");
+        let pane = m.pane_mut(1).unwrap();
+        pane.session = Some("s1".into());
+        pane.set_session(None, Some(review));
+        assert_eq!((pane.session.as_deref(), pane.agent_label()), (None, "Review"), "it must not be resumed");
+        pane.agent_name = Some("mine".into());
+        assert_eq!(pane.agent_label(), "mine");
+
+        m.set_agent(1, false, "a");
+        m.pane_mut(1).unwrap().set_session(None, None);
+        assert_eq!(m.attached_to("aaaa1111"), None);
     }
 
     #[test]

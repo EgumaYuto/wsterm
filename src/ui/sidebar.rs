@@ -125,7 +125,7 @@ impl<'a> Sidebar<'a> {
             }
             let (dot, status) = status_look(pane.status, self.colors);
             let detail = [status, &pane.title].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-            let name = RichText::new(pane.agent_name.as_deref().unwrap_or(ws.label()));
+            let name = RichText::new(pane.own_name().unwrap_or(ws.label()));
             let (mark, detail) = (Some((Mark::Dot, dot)), Some((detail.as_str(), self.colors.muted)));
             let r = row(ui, active == Some(pane.id), mark, name, detail, Sense::click())
                 .on_hover_text(t!("sidebar.rename_agent"));
@@ -161,7 +161,18 @@ impl<'a> Sidebar<'a> {
             };
             let detail = [status, place].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
             let detail = Some((detail.as_str(), self.colors.muted));
-            row(ui, false, Some((mark, color)), RichText::new(&agent.label), detail, Sense::hover());
+            let sense = if agent.job.is_some() { Sense::click() } else { Sense::hover() };
+            let r = row(ui, false, Some((mark, color)), RichText::new(&agent.label), detail, sense);
+            // A new workspace moves this list, so the second click of a double click can hit another agent.
+            let again = r.double_clicked() || r.triple_clicked();
+            if let Some(job) = agent.job.as_ref().filter(|_| r.clicked() && !again) {
+                self.commands.push(Command::Attach(job.clone()));
+            }
+            if agent.job.is_some() {
+                r.on_hover_text(t!("sidebar.attach"));
+            } else if agent.place == Place::Terminal {
+                r.on_hover_text(t!("sidebar.open_elsewhere"));
+            }
         }
     }
 

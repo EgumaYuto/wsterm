@@ -4,7 +4,7 @@ use std::ffi::{CStr, c_void};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::model::{OtherAgent, Place, Status};
+use crate::model::{Attached, OtherAgent, Place, Status};
 
 /// Returns the executable path followed by argv.
 pub fn argv(pid: i32) -> Option<Vec<String>> {
@@ -122,12 +122,21 @@ impl ClaudeSession {
 
     /// How to list the session if it is in none of our panes.
     pub fn describe(&self) -> OtherAgent {
-        let dir = || self.cwd.clone().or_else(|| cwd(self.pid)).map(|dir| auto_name(&dir));
+        let cwd = self.cwd.clone().or_else(|| cwd(self.pid));
+        let dir = || cwd.as_deref().map(auto_name);
+        let place = self.place.unwrap_or(Place::Terminal);
         OtherAgent {
             label: self.name.clone().or_else(dir).unwrap_or_else(|| "Claude".into()),
             status: self.status,
-            place: self.place.unwrap_or(Place::Terminal),
+            place,
+            job: self.job.clone().filter(|job| place == Place::Background && is_job_id(job)),
+            cwd,
         }
+    }
+
+    /// How to remember the session in the pane that shows it.
+    pub fn attached(&self) -> Attached {
+        Attached { job: self.job.clone(), name: self.name.clone() }
     }
 }
 
@@ -183,6 +192,16 @@ pub fn attached<'a>(sessions: &'a [ClaudeSession], argv: &[String], title: &str)
 /// The ID goes into a shell command, so accept nothing but a UUID.
 fn is_session_id(id: &str) -> bool {
     id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+}
+
+/// The ID goes into a shell command, so accept nothing but hexadecimal digits.
+fn is_job_id(id: &str) -> bool {
+    (1..=36).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Shell command that shows a background session.
+pub fn attach_command(job: &str) -> Option<String> {
+    is_job_id(job).then(|| format!("claude attach {job}"))
 }
 
 /// Shell command that reopens a session.
@@ -345,7 +364,10 @@ mod tests {
             // A process that does not exist, so that its directory is unknown too.
             ClaudeSession::read(&dir, 7).map(|s| ClaudeSession { pid: -1, ..s }.describe())
         };
-        let other = |label: &str, status, place| Some(OtherAgent { label: label.into(), status, place });
+        let other = |label: &str, status, place| {
+            let cwd = (label == "dir").then(|| "/nonexistent/dir".into());
+            Some(OtherAgent { label: label.into(), status, place, job: None, cwd })
+        };
         use Place::{Background, Terminal};
         assert_eq!(
             describe(r#"{"name":"a","kind":"bg","status":"waiting","new":[1]}"#),
@@ -359,7 +381,20 @@ mod tests {
         assert_eq!(describe(r#"{"name":1,"jobId":"x","status":{}}"#), other("Claude", None, Background));
         assert_eq!(describe("[]"), other("Claude", None, Terminal));
         assert_eq!(describe("{oops"), None);
+
+        let job = |json: &str| describe(json).unwrap().job;
+        assert_eq!(job(r#"{"kind":"bg","jobId":"5c128f21"}"#).as_deref(), Some("5c128f21"));
+        assert_eq!(job(r#"{"kind":"bg","jobId":"$(date)"}"#), None);
+        assert_eq!(job(r#"{"kind":"interactive","jobId":"5c128f21"}"#), None, "its terminal shows it");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn attaches_only_to_an_id_without_other_characters() {
+        assert_eq!(attach_command("5c128f21").as_deref(), Some("claude attach 5c128f21"));
+        for id in ["", "-", "--help", "5c12 8f21", "5c128f21;date", "5c128f21\n", "$(date)", "５", &"a".repeat(37)] {
+            assert_eq!(attach_command(id), None, "{id:?}");
+        }
     }
 
     #[test]

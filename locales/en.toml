@@ -28,6 +28,8 @@ open_directory = "Open a directory (⌘O)"
 rename_workspace = "Double-click to rename (⌘R)"
 rename_agent = "Double-click to rename (⇧⌘R)"
 choose_directory = "Open Directory"
+attach = "Click to open in a new workspace"
+open_elsewhere = "This session is open in another terminal, so cabostty cannot show it"
 
 [notice]
 close_running = "Claude Code is running. Press ⌘W again to close it."

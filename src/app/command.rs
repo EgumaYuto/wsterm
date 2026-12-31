@@ -37,6 +37,8 @@ pub enum Command {
     Select(usize),
     /// Selects this pane and its workspace.
     Focus(TermId),
+    /// Opens the background session with this ID in a new workspace, or selects the pane that shows it.
+    Attach(String),
     CycleWorkspace(isize),
     CyclePane(isize),
     /// Collapses the list of agents outside cabostty, or shows it again.
