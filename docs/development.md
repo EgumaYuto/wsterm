@@ -14,9 +14,9 @@ cabostty supports macOS only: process detection and font paths depend on it.
 
 ## Source layout
 
-- `src/model.rs`: tab and agent rules, independent of the UI and PTY
+- `src/model.rs`: section, tab and agent rules, independent of the UI and PTY
 - `src/process.rs`: detects Claude Code and the working directory from the foreground process
-- `src/state.rs`: saves and restores tabs
+- `src/state.rs`: saves and restores tabs and sections
 - `src/update.rs`: downloads, verifies and installs new releases
 - `src/i18n.rs`: text in the user's language, from `locales/*.toml`
 - `src/themes.rs`: color themes offered in the settings

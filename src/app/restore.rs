@@ -6,8 +6,9 @@ use std::time::Instant;
 use eframe::egui;
 
 use super::App;
+use super::command::Destination;
 use crate::i18n::t;
-use crate::model::{Attached, TermId};
+use crate::model::{Attached, SectionId, TermId};
 use crate::process;
 use crate::state::{State, Store};
 
@@ -48,13 +49,34 @@ impl App {
         });
         self.zoom = state.zoom;
         self.model.others_collapsed = state.others_collapsed;
+        let sections: Vec<SectionId> = state
+            .sections
+            .iter()
+            .map(|saved| {
+                let id = self.model.add_section(None, t!("sidebar.new_section"));
+                self.model.rename_section(id, &saved.name);
+                id
+            })
+            .collect();
+        // A parent that does not exist or forms a loop leaves the section outside.
+        for (&id, saved) in sections.iter().zip(&state.sections) {
+            if let Some(&parent) = saved.parent.and_then(|i| sections.get(i)) {
+                self.model.nest_section(id, parent);
+            }
+        }
         let mut active = None;
         for (i, saved) in state.tabs.into_iter().enumerate() {
+            let section = saved.section.and_then(|i| sections.get(i)).copied();
             let mut opened = Vec::new();
             let mut widths = Vec::new();
             for pane in saved.panes {
                 let (cwd, exists) = remaining_dir(pane.cwd);
-                if let Some(id) = self.open(ctx, cwd, opened.is_empty()) {
+                let id = if opened.is_empty() {
+                    self.open_tab(ctx, cwd, Destination::In(section))
+                } else {
+                    self.split(ctx, cwd)
+                };
+                if let Some(id) = id {
                     self.model.rename_agent(id, pane.agent_name.as_deref().unwrap_or_default());
                     opened.push(id);
                     widths.push((id, pane.width));
@@ -81,10 +103,14 @@ impl App {
                 tab.auto_name = process::auto_name(dir);
             }
             if i == state.active {
-                active = Some(self.model.active);
+                active = Some(id);
             }
         }
-        self.model.select(active.unwrap_or(0));
+        self.model.select(0);
+        // Not by index, because sections can change the order of the tabs.
+        if let Some(id) = active {
+            self.model.focus(id);
+        }
     }
 
     /// Types the command into the shell, so that aliases work and the shell remains after Claude Code exits.
@@ -110,7 +136,7 @@ impl App {
         let Some(agent) = self.model.others.iter().find(|a| a.job.as_deref() == Some(job)) else { return };
         let attached = Attached { job: agent.job.clone(), name: Some(agent.label.clone()) };
         let (cwd, _) = remaining_dir(agent.cwd.clone());
-        let Some(id) = self.open(ctx, cwd, true) else { return };
+        let Some(id) = self.open_tab(ctx, cwd, Destination::In(None)) else { return };
         if let (Some(pane), Some(s)) = (self.model.pane_mut(id), self.sessions.get(&id)) {
             s.write(format!("{command}\r").into_bytes());
             pane.attached = Some(attached);

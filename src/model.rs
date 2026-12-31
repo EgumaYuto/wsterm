@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 pub type TermId = u64;
 pub type TabId = u64;
+pub type SectionId = u64;
 
 /// How long a restored pane waits for Claude Code to start.
 const RESUME_TIMEOUT: Duration = Duration::from_secs(60);
@@ -120,6 +121,8 @@ pub struct Tab {
     pub auto_name: String,
     pub panes: Vec<Pane>,
     pub active: usize,
+    /// None if the tab is outside any section.
+    pub section: Option<SectionId>,
 }
 
 impl Tab {
@@ -128,15 +131,36 @@ impl Tab {
     }
 }
 
+/// A named group of tabs and other sections.
+#[derive(Debug, Clone)]
+pub struct Section {
+    pub id: SectionId,
+    pub name: String,
+    /// The section that holds this one. Following the parents always ends, see `nest_section`.
+    pub parent: Option<SectionId>,
+}
+
+/// A row of the tree of sections and tabs.
+#[derive(Debug, Clone, Copy)]
+pub enum Item<'a> {
+    Section(&'a Section),
+    /// The index is the one in `Model::tabs`.
+    Tab(usize, &'a Tab),
+}
+
 #[derive(Debug, Default)]
 pub struct Model {
+    /// In the order of `tree`, so that indexes and steps follow what the sidebar shows.
     pub tabs: Vec<Tab>,
+    /// Sections with the same parent are shown in this order.
+    pub sections: Vec<Section>,
     pub active: usize,
     /// Agents that run outside our panes.
     pub others: Vec<OtherAgent>,
     /// The user hid the list of the other agents.
     pub others_collapsed: bool,
     next_tab: TabId,
+    next_section: SectionId,
 }
 
 fn clean(name: &str) -> Option<String> {
@@ -145,12 +169,72 @@ fn clean(name: &str) -> Option<String> {
 }
 
 impl Model {
-    /// New terminal: creates a tab and puts the terminal in it.
-    pub fn open_in_new_tab(&mut self, id: TermId, auto_name: &str) {
+    /// New terminal: creates a tab at the end of the section, or outside any, and puts the terminal in it.
+    pub fn open_in_new_tab(&mut self, id: TermId, auto_name: &str, section: Option<SectionId>) {
         self.next_tab += 1;
         let (auto_name, panes) = (auto_name.to_owned(), vec![Pane::new(id)]);
-        self.tabs.push(Tab { id: self.next_tab, name: None, auto_name, panes, active: 0 });
-        self.active = self.tabs.len() - 1;
+        self.tabs.push(Tab { id: self.next_tab, name: None, auto_name, panes, active: 0, section });
+        let shown = self.tree().into_iter().filter_map(|(_, item)| match item {
+            Item::Tab(_, tab) => Some(tab.id),
+            Item::Section(_) => None,
+        });
+        let shown: Vec<_> = shown.collect();
+        self.tabs.sort_by_key(|tab| shown.iter().position(|&id| id == tab.id));
+        self.focus(id);
+    }
+
+    /// All sections and tabs from top to bottom, with their depth. At each level, sections come first.
+    pub fn tree(&self) -> Vec<(usize, Item<'_>)> {
+        let mut items = Vec::new();
+        self.list(None, 0, &mut items);
+        items
+    }
+
+    fn list<'a>(&'a self, parent: Option<SectionId>, depth: usize, items: &mut Vec<(usize, Item<'a>)>) {
+        for section in self.sections.iter().filter(|s| s.parent == parent) {
+            items.push((depth, Item::Section(section)));
+            self.list(Some(section.id), depth + 1, items);
+        }
+        let tabs = self.tabs.iter().enumerate().filter(|(_, tab)| tab.section == parent);
+        items.extend(tabs.map(|(i, tab)| (depth, Item::Tab(i, tab))));
+    }
+
+    /// Adds an empty section after the others with the same parent.
+    pub fn add_section(&mut self, parent: Option<SectionId>, name: &str) -> SectionId {
+        self.next_section += 1;
+        self.sections.push(Section { id: self.next_section, name: name.to_owned(), parent });
+        self.next_section
+    }
+
+    pub fn section(&self, id: SectionId) -> Option<&Section> {
+        self.sections.iter().find(|s| s.id == id)
+    }
+
+    /// Puts an outermost section inside another one. Does nothing if that would form a loop.
+    /// The sections must have no tabs yet, because this does not sort them.
+    pub fn nest_section(&mut self, id: SectionId, parent: SectionId) {
+        let mut above = Some(parent);
+        while let Some(at) = above {
+            if at == id {
+                return;
+            }
+            above = self.section(at).and_then(|s| s.parent);
+        }
+        if let Some(section) = self.sections.iter_mut().find(|s| s.id == id) {
+            section.parent = Some(parent);
+        }
+    }
+
+    /// An empty name keeps the previous one.
+    pub fn rename_section(&mut self, id: SectionId, name: &str) {
+        if let (Some(section), Some(name)) = (self.sections.iter_mut().find(|s| s.id == id), clean(name)) {
+            section.name = name;
+        }
+    }
+
+    /// The section of the active tab.
+    pub fn active_section(&self) -> Option<SectionId> {
+        self.tabs.get(self.active)?.section
     }
 
     /// Splits the active pane and puts the new one on its right.
@@ -268,8 +352,8 @@ mod tests {
     #[test]
     fn new_terminal_creates_tab() {
         let mut m = Model::default();
-        m.open_in_new_tab(1, "a");
-        m.open_in_new_tab(2, "b");
+        m.open_in_new_tab(1, "a", None);
+        m.open_in_new_tab(2, "b", None);
         assert_eq!(ids(&m), [vec![1], vec![2]]);
         assert_eq!(m.active_term(), Some(2));
     }
@@ -277,7 +361,7 @@ mod tests {
     #[test]
     fn splits_to_the_right_of_the_active_pane() {
         let mut m = Model::default();
-        m.open_in_new_tab(1, "a");
+        m.open_in_new_tab(1, "a", None);
         m.split_active(2);
         m.focus(1);
         m.split_active(3);
@@ -293,7 +377,7 @@ mod tests {
     #[test]
     fn a_resumed_session_is_kept_until_claude_exits() {
         let mut m = Model::default();
-        m.open_in_new_tab(1, "a");
+        m.open_in_new_tab(1, "a", None);
         let pane = m.pane_mut(1).unwrap();
         (pane.session, pane.resuming) = (Some("s1".into()), Some(Instant::now()));
         // The shell is still starting.
@@ -315,7 +399,7 @@ mod tests {
     #[test]
     fn a_pane_shows_a_background_session_until_claude_exits() {
         let mut m = Model::default();
-        m.open_in_new_tab(1, "a");
+        m.open_in_new_tab(1, "a", None);
         let review = Attached { job: Some("aaaa1111".into()), name: Some("Review".into()) };
         let pane = m.pane_mut(1).unwrap();
         (pane.attached, pane.resuming) = (Some(review.clone()), Some(Instant::now()));
@@ -340,7 +424,7 @@ mod tests {
     #[test]
     fn names_override_and_reset() {
         let mut m = Model::default();
-        m.open_in_new_tab(1, "repo");
+        m.open_in_new_tab(1, "repo", None);
         let tab = m.tabs[0].id;
         m.rename_tab(tab, " ログイン修正 ");
         m.set_auto_name(1, "other".into());
@@ -352,12 +436,71 @@ mod tests {
         assert_eq!(m.active_pane().unwrap().agent_label(), "reviewer");
     }
 
+    /// The tree as text, with one space per level. Tabs show the ID of their first terminal.
+    fn tree(m: &Model) -> Vec<String> {
+        let text = |item| match item {
+            Item::Section(section) => section.name.clone(),
+            Item::Tab(i, tab) => {
+                assert_eq!(m.tabs[i].id, tab.id);
+                tab.panes[0].id.to_string()
+            }
+        };
+        m.tree().into_iter().map(|(depth, item)| " ".repeat(depth) + &text(item)).collect()
+    }
+
+    #[test]
+    fn tabs_follow_the_order_of_the_tree() {
+        let mut m = Model::default();
+        m.open_in_new_tab(1, "a", None);
+        let work = m.add_section(None, "work");
+        let api = m.add_section(Some(work), "api");
+        m.add_section(None, "empty");
+        m.add_section(Some(work), "web");
+        m.open_in_new_tab(2, "a", Some(work));
+        assert_eq!((m.active_term(), m.active_section()), (Some(2), Some(work)));
+        m.open_in_new_tab(3, "a", Some(api));
+        m.open_in_new_tab(4, "a", None);
+        m.open_in_new_tab(5, "a", Some(api));
+        assert_eq!((m.active_term(), m.active_section()), (Some(5), Some(api)));
+        assert_eq!(tree(&m), ["work", " api", "  3", "  5", " web", " 2", "empty", "1", "4"]);
+        assert_eq!(ids(&m), [[3], [5], [2], [1], [4]]);
+
+        m.select(2);
+        assert_eq!(m.active_term(), Some(2));
+        m.cycle(1);
+        assert_eq!((m.active_term(), m.active_section()), (Some(1), None));
+        m.close(3);
+        m.close(5);
+        assert_eq!(m.active_term(), Some(1));
+        assert_eq!(tree(&m), ["work", " api", " web", " 2", "empty", "1", "4"], "empty sections stay");
+    }
+
+    #[test]
+    fn an_empty_name_keeps_the_name_of_a_section() {
+        let mut m = Model::default();
+        let id = m.add_section(None, "new");
+        m.rename_section(id, " work ");
+        m.rename_section(id, "  ");
+        assert_eq!(m.section(id).unwrap().name, "work");
+    }
+
+    #[test]
+    fn sections_never_form_a_loop() {
+        let mut m = Model::default();
+        let [a, b, c] = ["a", "b", "c"].map(|name| m.add_section(None, name));
+        m.nest_section(a, a);
+        m.nest_section(a, b);
+        m.nest_section(b, c);
+        m.nest_section(c, a);
+        assert_eq!(tree(&m), ["c", " b", "  a"]);
+    }
+
     #[test]
     fn close_keeps_a_valid_selection() {
         let mut m = Model::default();
-        m.open_in_new_tab(1, "a");
+        m.open_in_new_tab(1, "a", None);
         m.split_active(2);
-        m.open_in_new_tab(3, "b");
+        m.open_in_new_tab(3, "b", None);
         m.close(3);
         assert_eq!(m.active_term(), Some(2));
         m.close(1);

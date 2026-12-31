@@ -23,11 +23,12 @@ pub struct Notices<'a> {
 impl Notices<'_> {
     pub fn show(self, ui: &mut Ui) -> Vec<Command> {
         let mut commands = Vec::new();
-        if let Some(target) = self.close_armed {
-            let text = match target {
-                Target::Pane(_) => t!("notice.close_running"),
-                Target::Tab(_) => t!("notice.close_tab"),
-            };
+        let closing = match self.close_armed {
+            Some(Target::Pane(_)) => Some(t!("notice.close_running")),
+            Some(Target::Tab(_)) => Some(t!("notice.close_tab")),
+            Some(Target::Section(_)) | None => None,
+        };
+        if let Some(text) = closing {
             ui.colored_label(self.colors.accent, text);
         }
         // The button is in the title bar, which full screen hides.
