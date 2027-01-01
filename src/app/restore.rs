@@ -7,8 +7,9 @@ use eframe::egui;
 
 use super::App;
 use super::command::Destination;
+use crate::args::Args;
 use crate::i18n::t;
-use crate::model::{Attached, SectionId, TermId};
+use crate::model::{Attached, SectionId, TermId, Unresumed};
 use crate::process;
 use crate::state::{State, Store};
 
@@ -89,7 +90,7 @@ impl App {
                     widths.push((id, pane.width));
                     // Claude Code finds a session only from the directory it belongs to.
                     if self.config.style.claude.resume && exists {
-                        self.resume(id, pane.session);
+                        self.resume(id, pane.session, pane.args);
                     }
                 }
             }
@@ -121,14 +122,21 @@ impl App {
     }
 
     /// Types the command into the shell, so that aliases work and the shell remains after Claude Code exits.
-    fn resume(&mut self, id: TermId, session: Option<String>) {
-        let command = self.paths.claude.as_deref().zip(session.as_deref());
-        let Some(command) = command.and_then(|(dir, id)| process::resume_command_in(dir, id)) else { return };
-        if let (Some(pane), Some(s)) = (self.model.pane_mut(id), self.sessions.get(&id)) {
-            s.run(&command);
-            pane.session = session;
-            pane.resuming = Some(Instant::now());
+    /// Only tells how to resume the session if it had arguments that cannot be repeated.
+    fn resume(&mut self, id: TermId, session: Option<String>, args: Args) {
+        let Some((dir, session)) = self.paths.claude.as_deref().zip(session) else { return };
+        let args = args.check();
+        let repeat: &[String] = if let Args::Repeat(args) = &args { args } else { &[] };
+        let Some(command) = process::resume_command_in(dir, &session, repeat) else { return };
+        let (Some(pane), Some(s)) = (self.model.pane_mut(id), self.sessions.get(&id)) else { return };
+        if args == Args::Other {
+            pane.unresumed = Some(Unresumed { session, command });
+            return;
         }
+        s.run(&command);
+        pane.session = Some(session);
+        pane.args = args;
+        pane.resuming = Some(Instant::now());
     }
 
     /// Shows a background session in a new tab, or selects the pane that shows it already.

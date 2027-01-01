@@ -245,7 +245,17 @@ When you quit and open cabostty again, it restores:
 
 The shells themselves start fresh. Screen contents and scrollback are not kept.
 
-To resume a session, cabostty types `claude --resume` with the session's ID into the new shell. Options you had passed to `claude`, such as `--model`, are not repeated. A session without any messages starts as a new one, and a session whose directory no longer exists is not resumed. A pane that showed a background session starts as a plain shell, and the session keeps running on its own. To start with plain shells instead, uncheck **Resume sessions at launch** in the settings, or set `resume = false` under `[claude]`.
+To resume a session, cabostty types `claude --resume` with the session's ID into the new shell. A session without any messages starts as a new one, and a session whose directory no longer exists is not resumed. A pane that showed a background session starts as a plain shell, and the session keeps running on its own. To start with plain shells instead, uncheck **Resume sessions at launch** in the settings, or set `resume = false` under `[claude]`.
+
+These arguments of `claude` are saved with the session and added again when it is resumed, also if they came from an alias:
+
+- `--agent` and `--model`
+- `--add-dir` and `--plugin-dir`
+- `--settings`, if its value is the path of a file
+
+Paths are saved as absolute ones. Nothing else is saved, because arguments can contain secrets. A prompt and arguments that only choose the session, such as `--resume` and `--continue`, are ignored.
+
+A session is not resumed if it was started with any other argument, such as JSON in `--settings`, `--permission-mode` or `--dangerously-skip-permissions`, or if a saved file or directory no longer exists. It could otherwise continue with other settings or permissions without you noticing. cabostty saves only that there was such an argument. The pane then starts with a plain shell in the same directory, and a message above the terminal shows the command to resume the session by hand. Click the message to copy the command and close the message, then add your arguments to the command. The message also goes away once Claude Code runs in the pane. Until then, it shows again at the next launch.
 
 State is saved about every 0.7 seconds while cabostty runs, and when it quits, to `~/Library/Application Support/cabostty/state.json`. If that file is broken, cabostty shows an error, starts with a new tab and keeps the file as `state.json.broken`. If it cannot be read at all, for example because of its permissions, cabostty leaves it as it is and saves nothing until the next launch.
 
@@ -327,7 +337,7 @@ To turn automatic updates off, uncheck the switch on the **General** page, or se
 | An error about the configuration file | Fix the mistake it describes in `~/.config/cabostty/config.toml` and save |
 | "Font not found" | Check the font family name, or pick a font in the settings |
 | Tabs were not restored | Another copy of cabostty may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken`. If the error says that it could not be read, fix its permissions and restart cabostty |
-| A Claude Code session was not resumed | Run `claude --resume` in the pane and pick it from the list. Sessions that ran in cabostty 0.1.5 or earlier were not recorded |
+| A Claude Code session was not resumed | If a message above the terminal says why, run the command it shows with your arguments. Otherwise, run `claude --resume` in the pane and pick it from the list. Sessions that ran in cabostty 0.1.5 or earlier were not recorded |
 | A Claude Code pane does not show as an agent | cabostty looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized. Then it is not listed under "Agents" either |
 | No notifications appear | Allow them in System Settings → Notifications → cabostty, and check that no Focus hides them. If cabostty is not listed there, move `cabostty.app` to Applications and open it again. A copy started with `cargo run` shows none |
 

@@ -91,6 +91,8 @@ pub enum Command {
     Update,
     /// Hides the error that is showing.
     DismissError,
+    /// Copies the command that resumes the session of a pane by hand, and hides the message about it.
+    CopyUnresumed(TermId),
 }
 
 /// Takes the shortcuts pressed in this frame out of the input. Returns them in the order of the checks below,

@@ -355,6 +355,11 @@ impl App {
                 pane.status = attached.map_or_else(|| session.as_ref().and_then(|s| s.1), |s| s.status);
                 ids.extend(session.as_ref().map(|s| s.0.clone()));
                 shown.extend(attached.map(|s| s.pid));
+                // Only once, because Claude Code can change its directory. With the session, so that they belong together.
+                if session.is_some() && pane.args_pid != Some(pid) {
+                    pane.args = process::claude_args(&argv, cwd.as_deref());
+                    pane.args_pid = Some(pid);
+                }
                 pane.set_session(session.map(|s| s.0), attached.map(|s| s.attached()));
             }
             if let Some(name) = name {
@@ -482,6 +487,11 @@ impl App {
                 }
             }
             Command::DismissError => self.error = None,
+            Command::CopyUnresumed(id) => {
+                if let Some(unresumed) = self.model.pane_mut(id).and_then(|pane| pane.unresumed.take()) {
+                    ctx.copy_text(unresumed.command);
+                }
+            }
         }
     }
 
@@ -760,6 +770,8 @@ mod tests {
         fullscreen: bool,
         /// The window has the focus.
         focused: bool,
+        /// The last text copied to the clipboard.
+        copied: Option<String>,
         /// The app asked to close the window in the last frame.
         closing: bool,
         // Dropped last, after the shells.
@@ -790,6 +802,7 @@ mod tests {
                 window: vec2(1100.0, 700.0),
                 fullscreen: false,
                 focused: false,
+                copied: None,
                 closing: false,
                 home,
             };
@@ -817,6 +830,11 @@ mod tests {
                 app.show(ui);
             });
             output.textures_delta.clear();
+            for command in output.platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    self.copied = Some(text);
+                }
+            }
             let close = egui::ViewportCommand::Close;
             self.closing = output.viewport_output[&egui::ViewportId::ROOT].commands.contains(&close);
             self.texts.clear();
@@ -1777,6 +1795,134 @@ mod tests {
             h.wait("it resumed", |app| text_in(&app.sessions[&term]).contains(&format!("resumed-{id}")));
             let text = text_in(&h.app.sessions[&term]);
             assert_eq!(text.matches("claude --resume").count(), 1, "{text}");
+        }
+    }
+
+    const SESSION: &str = "ed5aef47-9f7a-41b7-b774-429fb6d361e3";
+
+    impl Home {
+        /// Turns resuming on, and makes `claude` in the shells a program that accepts any arguments, writes them
+        /// to the file `started`, has the session `SESSION` and runs until it is killed.
+        fn with_claude(self) -> Self {
+            for dir in ["bin", "lib", ".claude/sessions", ".claude/projects/project"] {
+                std::fs::create_dir_all(self.0.join(dir)).unwrap();
+            }
+            std::fs::write(self.0.join(format!(".claude/projects/project/{SESSION}.jsonl")), "").unwrap();
+            std::fs::write(self.0.join(".config/cabostty/config.toml"), "[claude]\nresume = true\n").unwrap();
+            // Looks like the npm version, because no system binary accepts any arguments as its own.
+            std::os::unix::fs::symlink("/bin/zsh", self.0.join("bin/node")).unwrap();
+            let start = "#!/bin/sh\nexec \"$HOME/bin/node\" \"$HOME/lib/claude\" \"$@\"\n";
+            std::fs::write(self.0.join("bin/claude"), start).unwrap();
+            std::fs::set_permissions(self.0.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+            let script = format!(
+                "print -rl -- \"$@\" > $HOME/started.tmp; mv $HOME/started.tmp $HOME/started\n\
+                 echo '{{\"sessionId\":\"{SESSION}\"}}' > $HOME/.claude/sessions/$$.json\nsleep 600\n:\n"
+            );
+            std::fs::write(self.0.join("lib/claude"), script).unwrap();
+            self
+        }
+    }
+
+    impl Harness {
+        /// Waits until the program of `with_claude` runs in the active pane and its arguments are known.
+        /// Returns those, one per line.
+        fn started(&mut self) -> String {
+            let file = self.home.0.join("started");
+            self.wait("claude started", |app| file.exists() && app.model.active_pane().unwrap().args_pid.is_some());
+            let args = std::fs::read_to_string(&file).unwrap();
+            std::fs::remove_file(file).unwrap();
+            args
+        }
+
+        fn saved(&self) -> String {
+            std::fs::read_to_string(Store::dir_in(&self.home.0).join("state.json")).unwrap()
+        }
+
+        fn not_resumed(&self) -> Option<&str> {
+            let command = format!("claude --resume {SESSION}");
+            self.texts.iter().map(|(text, _)| text.as_str()).find(|text| text.contains(&command))
+        }
+    }
+
+    #[test]
+    fn a_session_is_resumed_with_its_arguments_each_time() {
+        let mut h = Harness::start(Home::new("arguments").with_claude());
+        h.wait_for_shell();
+        let odd = "it's $(touch ran) `touch ran`; touch ran";
+        let dir = h.home.first_dir().join(odd);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(h.home.first_dir().join("settings.json"), "{}").unwrap();
+        let quoted = crate::args::quote(odd);
+        h.enter(&format!("claude --agent=pm --model 'opus[1m]' --settings settings.json --add-dir {quoted} -c secret"));
+        h.started();
+        let settings = h.home.first_dir().join("settings.json");
+        let args =
+            format!("--agent=pm\n--model=opus[1m]\n--settings={}\n--add-dir={}\n", settings.display(), dir.display());
+        for _ in 0..2 {
+            h = h.restart();
+            assert!(!h.saved().contains("secret"), "{}", h.saved());
+            assert_eq!(h.started(), format!("--resume\n{SESSION}\n{args}"));
+            assert!(!h.home.first_dir().join("ran").exists());
+            h.frame(vec![]);
+            assert_eq!(h.not_resumed(), None);
+        }
+        // Without one of the directories, it would not be the same.
+        std::fs::remove_dir(dir).unwrap();
+        let mut h = h.restart();
+        h.wait_for_shell();
+        h.frame(vec![]);
+        assert!(h.not_resumed().is_some() && !h.home.0.join("started").exists());
+    }
+
+    #[test]
+    fn a_session_without_arguments_is_resumed_without_any() {
+        let mut h = Harness::start(Home::new("no-arguments").with_claude());
+        h.wait_for_shell();
+        h.enter("claude 'a prompt'");
+        h.started();
+        let mut h = h.restart();
+        assert!(!h.saved().contains("args") && !h.saved().contains("prompt"), "{}", h.saved());
+        assert_eq!(h.started(), format!("--resume\n{SESSION}\n"));
+    }
+
+    #[test]
+    fn a_session_with_other_arguments_is_not_resumed() {
+        for (i, args) in [
+            r#"--settings '{"env":{"TOKEN":"secret"}}'"#,
+            "--model opus --dangerously-skip-permissions",
+            "--unknown=secret",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut h = Harness::start(Home::new(&format!("other-arguments-{i}")).with_claude());
+            h.wait_for_shell();
+            h.enter(&format!("claude {args}"));
+            h.started();
+            // The message also shows if the user quits again without resuming it.
+            for _ in 0..2 {
+                h = h.restart();
+                for text in ["secret", "TOKEN", "dangerously", "unknown", "opus"] {
+                    assert!(!h.saved().contains(text), "{}", h.saved());
+                }
+                h.wait_for_shell();
+                h.frame(vec![]);
+                assert!(h.not_resumed().is_some(), "{args}: {:?}", h.texts);
+                assert!(!screen(&h.app).contains("claude") && !h.home.0.join("started").exists());
+                assert_eq!(h.app.model.active_pane().unwrap().cwd, Some(h.home.first_dir()));
+            }
+            if i == 0 {
+                let message = h.not_resumed().unwrap().to_owned();
+                h.click_text(&message);
+                assert_eq!(h.copied, Some(format!("claude --resume {SESSION}")));
+            } else {
+                h.enter("claude");
+                h.started();
+            }
+            h.frame(vec![]);
+            assert_eq!(h.not_resumed(), None);
+            h.poll();
+            assert_eq!(h.saved().contains(SESSION), i != 0, "dismissed for good");
         }
     }
 
@@ -2986,6 +3132,7 @@ mod tests {
             window: vec2(1100.0, 700.0),
             fullscreen: false,
             focused: false,
+            copied: None,
             text_colors: vec![],
             closing: false,
             home,

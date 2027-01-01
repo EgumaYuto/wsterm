@@ -9,6 +9,7 @@ use crate::model::{Tab, TermId};
 use crate::style::Style;
 use crate::terminal::session::Session;
 use crate::terminal::view::TermView;
+use crate::ui::notices;
 
 const DIVIDER: f32 = 5.0;
 const MIN_WIDTH: f32 = 60.0;
@@ -52,6 +53,11 @@ impl Panes<'_> {
             let active = i == active;
             if let (Some(session), Some(view)) = (self.sessions.get_mut(&pane.id), self.views.get_mut(&pane.id)) {
                 ui.scope_builder(egui::UiBuilder::new().id_salt(pane.id).max_rect(rect), |ui| {
+                    if let Some(unresumed) = &pane.unresumed
+                        && notices::unresumed(ui, unresumed)
+                    {
+                        commands.push(Command::CopyUnresumed(pane.id));
+                    }
                     view.show(ui, session, self.style, self.font_size, self.focused && active);
                 });
             }
