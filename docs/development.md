@@ -48,7 +48,7 @@ The icon is `assets/icon.svg`. After editing it, run `scripts/icon.sh` and commi
 
 cabostty reads the arguments of the PTY's foreground process group (`tcgetpgrp`). It does not use hooks or change any Claude Code settings.
 
-To resume sessions, it reads the session ID from `~/.claude/sessions/<pid>.json`. That file is not a documented interface, so treat every field as optional: if it changes, sessions are no longer resumed, the status and the list of other agents are missing or incomplete, and nothing else breaks.
+To resume sessions, it reads the session ID from `~/.claude/sessions/<pid>.json`. That file is not a documented interface, so treat every field as optional: if it changes, sessions are no longer resumed, the status and the agents outside cabostty are missing or incomplete in the list, and nothing else breaks.
 
 Agents outside cabostty come from all files in that directory. A file counts only if its process is Claude Code and did not start after the session. Processes in the terminals of our panes are left out. `claude attach` and `claude agents` have no session file: the session they show is found by the ID or name in the arguments, or by the terminal title, which is the name of the session opened from `claude agents`.
 

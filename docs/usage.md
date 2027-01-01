@@ -32,7 +32,7 @@ With nothing to restore, cabostty opens one tab in `~/.cabostty/ws`, creating th
 | Open a terminal in a new tab | ⌘T, or the `+` button at the top of the sidebar |
 | Choose a directory and open it in a new tab | ⌘O, or the 📂 button at the top of the sidebar |
 | Open a terminal in a new tab of a section | Point at the section in the sidebar and click `+` |
-| Open a background session of Claude Code | Click it under "Other agents" in the sidebar |
+| Open a background session of Claude Code | Click it under "Agents" in the sidebar |
 | Split the current pane and open a terminal on its right | ⌘D |
 
 ⌘T and ⌘D start in the working directory of the current terminal. The ⌘O dialog also starts there, and can create a new directory.
@@ -92,7 +92,7 @@ Run `claude` in any pane as usual. cabostty checks every terminal's foreground p
 - While Claude Code runs in a pane, the sidebar shows it below its tab and in the "Agents" list.
 - The pane stays where it is when Claude Code starts or stops, and the focus does not change.
 
-The "Agents" list in the sidebar shows every running Claude Code by its tab's name, or by the name you gave it. Below that are its status and the terminal title:
+The "Agents" list in the sidebar shows every running Claude Code, with the total number in its heading. Those in the panes of cabostty come first, by their tab's name or by the name you gave them. Below that are the status and the terminal title:
 
 - **Working** (blue): Claude Code is busy.
 - **Needs your answer** (accent color): it is waiting for you.
@@ -104,16 +104,16 @@ Click an agent to jump to it. cabostty recognizes the native `claude` binary and
 
 ![Three agents are listed with their status. One changes from working to needing an answer, a click on it shows its question, and it works again once answered. Another one then becomes idle.](media/agents.en.webp)
 
-Claude Code that runs outside cabostty is listed below that, under "Other agents" with their number. Each entry shows the session's name, or its repository or directory if it has none, then the status and where it runs. The icon has the color of the status, and its shape tells the two kinds apart:
+Claude Code that runs outside cabostty comes after those in the same list. Each entry shows the session's name, or its repository or directory if it has none, then the status and where it runs. The icon has the color of the status, and its shape tells where the agent runs. Those in the panes of cabostty have a dot, and the others one of these:
 
 - **Background** (two stacked sheets): started with `claude --bg`, for example.
 - **Another terminal** (a window with a prompt): runs in another terminal app.
 
-Click the heading to collapse the list or show it again. The heading is hidden when there is nothing to list.
+Click the heading to collapse the list or show it again. While the list is collapsed, the heading has the accent color if any agent needs your answer, and agents in your panes still show below their tabs. Renaming an agent with ⇧⌘R expands the list. The heading is hidden when there is nothing to list.
 
-Click a background session to open it. cabostty opens a new tab in the session's directory and types `claude attach` with the session's ID into the shell. While a pane shows a background session, through a click, `claude attach` or `claude agents`, the session appears under "Agents" with its name and status instead of here. Closing the pane leaves the session running, and it is listed here again. Sessions in another terminal cannot be opened, because cabostty cannot take over their screen.
+Click a background session to open it. cabostty opens a new tab in the session's directory and types `claude attach` with the session's ID into the shell. While a pane shows a background session, through a click, `claude attach` or `claude agents`, the session is listed with the agents in your panes, with its name and status. Closing the pane leaves the session running, and it moves back to those outside cabostty. Sessions in another terminal cannot be opened, because cabostty cannot take over their screen.
 
-![Two agents are listed under “Other agents”: one in the background and one in another terminal. The background one needs an answer. A click opens it in a new tab with claude attach, and it moves to “Agents”.](media/other-agents.en.webp)
+![Two agents outside cabostty are listed under “Agents”: one in the background and one in another terminal. The background one needs an answer. A click opens it in a new tab with claude attach, and its icon becomes the dot of an agent in a pane.](media/other-agents.en.webp)
 
 To find all this, cabostty reads the arguments, working directory, terminal and start time of processes, and the files in `~/.claude/sessions` (or in `sessions` under `CLAUDE_CONFIG_DIR`). It uses the IDs, name, directory, kind, status and start time of each session, and only reads these files.
 
@@ -205,7 +205,7 @@ When you quit and open cabostty again, it restores:
 - tab names and agent names you set
 - each pane's working directory (if a directory no longer exists, its closest existing parent)
 - the font size set with ⌘+ / ⌘-
-- whether the list of other agents is collapsed
+- whether the list of agents is collapsed
 - the Claude Code sessions that were running, each in its own pane
 
 The shells themselves start fresh. Screen contents and scrollback are not kept.
@@ -292,6 +292,6 @@ To turn automatic updates off, uncheck the switch on the **General** page, or se
 | "Font not found" | Check the font family name, or pick a font in the settings |
 | Tabs were not restored | Another copy of cabostty may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken`. If the error says that it could not be read, fix its permissions and restart cabostty |
 | A Claude Code session was not resumed | Run `claude --resume` in the pane and pick it from the list. Sessions that ran in cabostty 0.1.5 or earlier were not recorded |
-| A Claude Code pane does not show as an agent | cabostty looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized. It is not listed under "Other agents" either |
+| A Claude Code pane does not show as an agent | cabostty looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized. Then it is not listed under "Agents" either |
 
 Error messages appear above the terminal. Click one to dismiss it. Errors about the configuration file or the font stay until you fix the cause.

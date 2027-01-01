@@ -159,8 +159,8 @@ pub struct Model {
     pub active: usize,
     /// Agents that run outside our panes.
     pub others: Vec<OtherAgent>,
-    /// The user hid the list of the other agents.
-    pub others_collapsed: bool,
+    /// The user hid the list of all agents.
+    pub agents_collapsed: bool,
     next_tab: TabId,
     next_section: SectionId,
 }

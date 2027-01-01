@@ -7,7 +7,7 @@ use eframe::egui::{
 
 use crate::app::command::{Command, Destination, Target};
 use crate::i18n::t;
-use crate::model::{Item, Model, Pane, Place, Section, Status, Tab};
+use crate::model::{Item, Model, OtherAgent, Pane, Place, Section, Status, Tab};
 use crate::process;
 use crate::style::Colors;
 
@@ -142,7 +142,6 @@ impl<'a> Sidebar<'a> {
                 rows.push(Row { target, depth, rect: scope.response.rect });
             }
             self.agents(ui);
-            self.others(ui);
             self.drag(ui, view, &rows);
         });
         ui.data_mut(|d| d.insert_temp(height_id, list.content_size.y));
@@ -378,72 +377,86 @@ impl<'a> Sidebar<'a> {
         }
     }
 
-    /// Lists every running Claude Code, whatever its tab.
+    /// Lists every running Claude Code below a heading that collapses the list: first those in our panes,
+    /// whatever their tab, then those outside cabostty.
     fn agents(&mut self, ui: &mut Ui) {
-        let mut agents = self.model.agents().peekable();
-        if agents.peek().is_none() {
+        let model = self.model;
+        let statuses = || model.agents().map(|(_, pane)| pane.status).chain(model.others.iter().map(|a| a.status));
+        let count = statuses().count();
+        if count == 0 {
             return;
         }
+        let collapsed = model.agents_collapsed;
+        let alert = collapsed && statuses().any(|status| status == Some(Status::Waiting));
+        // Opening a session adds a tab, which moves this list. The second click of a double click must not hit
+        // what is under the pointer then.
+        let attached_id = egui::Id::unique("session attached");
+        let (now, delay) = (ui.input(|i| i.time), ui.options(|o| o.input_options.max_double_click_delay));
+        let moved = ui.data(|d| d.get_temp::<f64>(attached_id)).is_some_and(|at| now - at < delay);
         ui.add_space(14.0);
-        ui.label(RichText::new(t!("sidebar.agents")).color(self.colors.muted).small());
-        ui.add_space(4.0);
-        let active = self.model.active_term();
-        for (tab, pane) in agents {
-            let target = Target::Pane(pane.id);
-            if self.rename_field(ui, target) {
-                continue;
-            }
-            let (dot, status) = status_look(pane.status, self.colors);
-            let detail = [status, &pane.title].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-            let name = RichText::new(pane.own_name().unwrap_or(tab.label()));
-            let (mark, detail) = (Some((Mark::Dot, dot)), Some((detail.as_str(), self.colors.muted)));
-            let r = row(ui, None, active == Some(pane.id), mark, name, detail, Sense::click())
-                .on_hover_text(t!("sidebar.rename_agent"));
-            if r.clicked() {
-                self.commands.push(Command::Focus(pane.id));
-            }
-            if r.double_clicked() {
-                self.commands.push(Command::StartRename(target));
-            }
-        }
-    }
-
-    /// Lists every Claude Code that runs outside our panes, below a heading that collapses the list.
-    fn others(&mut self, ui: &mut Ui) {
-        let others = &self.model.others;
-        if others.is_empty() {
-            return;
-        }
-        let collapsed = self.model.others_collapsed;
-        ui.add_space(14.0);
-        if collapsible_heading(ui, &t!("sidebar.other_agents", count = others.len()), collapsed, self.colors) {
-            self.commands.push(Command::ToggleOthers);
+        if collapsible_heading(ui, &t!("sidebar.agents", count = count), collapsed, alert, self.colors) && !moved {
+            self.commands.push(Command::ToggleAgents);
         }
         if collapsed {
             return;
         }
         ui.add_space(4.0);
-        for agent in others {
-            let (color, status) = status_look(agent.status, self.colors);
-            let (mark, place) = match agent.place {
-                Place::Background => (Mark::Background, t!("agent.background")),
-                Place::Terminal => (Mark::Terminal, t!("agent.terminal")),
-            };
-            let detail = [status, place].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-            let detail = Some((detail.as_str(), self.colors.muted));
-            let sense = if agent.job.is_some() { Sense::click() } else { Sense::hover() };
-            let r = row(ui, None, false, Some((mark, color)), RichText::new(&agent.label), detail, sense);
-            // A new tab moves this list, so the second click of a double click can hit another agent.
-            let again = r.double_clicked() || r.triple_clicked();
-            if let Some(job) = agent.job.as_ref().filter(|_| r.clicked() && !again) {
-                self.commands.push(Command::Attach(job.clone()));
-            }
-            if agent.job.is_some() {
-                r.on_hover_text(t!("sidebar.attach"));
-            } else if agent.place == Place::Terminal {
-                r.on_hover_text(t!("sidebar.open_elsewhere"));
+        for (tab, pane) in model.agents() {
+            self.own_agent(ui, tab, pane, moved);
+        }
+        for agent in &model.others {
+            if self.other_agent(ui, agent) {
+                ui.data_mut(|d| d.insert_temp(attached_id, now));
             }
         }
+    }
+
+    /// An agent in one of our panes. Clicks do nothing if the list has just `moved`.
+    fn own_agent(&mut self, ui: &mut Ui, tab: &Tab, pane: &Pane, moved: bool) {
+        let target = Target::Pane(pane.id);
+        if self.rename_field(ui, target) {
+            return;
+        }
+        let (dot, status) = status_look(pane.status, self.colors);
+        let detail = [status, &pane.title].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        let name = RichText::new(pane.own_name().unwrap_or(tab.label()));
+        let (mark, detail) = (Some((Mark::Dot, dot)), Some((detail.as_str(), self.colors.muted)));
+        let active = self.model.active_term() == Some(pane.id);
+        let r = row(ui, None, active, mark, name, detail, Sense::click()).on_hover_text(t!("sidebar.rename_agent"));
+        if moved {
+            return;
+        }
+        if r.clicked() {
+            self.commands.push(Command::Focus(pane.id));
+        }
+        if r.double_clicked() {
+            self.commands.push(Command::StartRename(target));
+        }
+    }
+
+    /// An agent outside our panes. Returns true when a click opens its session.
+    fn other_agent(&mut self, ui: &mut Ui, agent: &OtherAgent) -> bool {
+        let (color, status) = status_look(agent.status, self.colors);
+        let (mark, place) = match agent.place {
+            Place::Background => (Mark::Background, t!("agent.background")),
+            Place::Terminal => (Mark::Terminal, t!("agent.terminal")),
+        };
+        let detail = [status, place].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        let detail = Some((detail.as_str(), self.colors.muted));
+        let sense = if agent.job.is_some() { Sense::click() } else { Sense::hover() };
+        let r = row(ui, None, false, Some((mark, color)), RichText::new(&agent.label), detail, sense);
+        // The second click of a double click can hit another agent, because the list has moved.
+        let again = r.double_clicked() || r.triple_clicked();
+        let job = agent.job.as_ref().filter(|_| r.clicked() && !again);
+        if let Some(job) = job {
+            self.commands.push(Command::Attach(job.clone()));
+        }
+        if agent.job.is_some() {
+            r.on_hover_text(t!("sidebar.attach"));
+        } else if agent.place == Place::Terminal {
+            r.on_hover_text(t!("sidebar.open_elsewhere"));
+        }
+        job.is_some()
     }
 
     /// While `target` is being renamed, draws the text field and returns true.
@@ -612,10 +625,15 @@ fn triangle(painter: &Painter, center: Pos2, collapsed: bool, color: Color32) {
     painter.add(Shape::convex_polygon(points.map(|(x, y)| center + vec2(x, y)).into(), color, Stroke::NONE));
 }
 
-/// A heading with a triangle that points down while its list shows. Returns true when it is clicked.
-fn collapsible_heading(ui: &mut Ui, text: &str, collapsed: bool, colors: &Colors) -> bool {
+/// A heading with a triangle that points down while its list shows. An `alert` gives it the accent color.
+/// Returns true when it is clicked.
+fn collapsible_heading(ui: &mut Ui, text: &str, collapsed: bool, alert: bool, colors: &Colors) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::click());
-    let color = if response.hovered() { colors.foreground } else { colors.muted };
+    let color = match (alert, response.hovered()) {
+        (true, _) => colors.accent,
+        (false, true) => colors.foreground,
+        (false, false) => colors.muted,
+    };
     triangle(ui.painter(), pos2(rect.left() + 4.0, rect.center().y), collapsed, color);
     let label = egui::Label::new(RichText::new(text).color(color).small()).truncate().selectable(false);
     let text_rect = rect.with_min_x(rect.left() + 12.0);

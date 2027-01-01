@@ -19,8 +19,9 @@ pub struct State {
     pub active: usize,
     /// Offset from the configured font size (⌘+ / ⌘-).
     pub zoom: f32,
-    /// The list of agents outside cabostty is collapsed.
-    pub others_collapsed: bool,
+    /// The list of agents is collapsed. Until 0.3.0, `others_collapsed` hid only those outside cabostty.
+    /// It is ignored, so that an update does not hide the others.
+    pub agents_collapsed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -88,7 +89,7 @@ impl State {
             sections: sections.collect(),
             active: model.active,
             zoom,
-            others_collapsed: model.others_collapsed,
+            agents_collapsed: model.agents_collapsed,
         }
     }
 }
@@ -195,7 +196,7 @@ mod tests {
         m.pane_mut(2).unwrap().cwd = Some("/tmp".into());
         m.pane_mut(2).unwrap().session = Some("s".into());
         m.select(0);
-        m.others_collapsed = true;
+        m.agents_collapsed = true;
         let work = m.add_section(None, "work");
         m.add_section(Some(work), "empty");
         m.open_in_new_tab(4, "c", Some(work));
@@ -205,7 +206,7 @@ mod tests {
         let section = |name: &str, parent, collapsed| SavedSection { name: name.into(), parent, collapsed };
         assert_eq!(state.sections, [section("work", None, true), section("empty", Some(0), false)]);
         assert_eq!((state.tabs[0].section, state.active), (Some(0), 1));
-        assert!(state.others_collapsed);
+        assert!(state.agents_collapsed);
         assert_eq!(state.tabs[1].panes[1].cwd.as_deref(), Some(Path::new("/tmp")));
         assert_eq!(state.tabs[1].panes[1].session.as_deref(), Some("s"));
 
@@ -224,7 +225,7 @@ mod tests {
         let json = r#"{"workspaces":[{"tabs":[{"cwd":"/a"},{"cwd":"/b"}],"active":1}]}"#;
         let state: State = serde_json::from_str(json).unwrap();
         assert_eq!(state.tabs[0].panes.iter().map(|p| p.width).collect::<Vec<_>>(), [1.0, 1.0]);
-        assert!(!state.others_collapsed);
+        assert!(!state.agents_collapsed);
     }
 
     #[test]
@@ -234,7 +235,7 @@ mod tests {
                 {"cwd":"/a","agent_name":"helper","session":"s1","width":0.25},
                 {"cwd":"/b","agent_name":null,"session":null,"width":0.75}],"active":1},
             {"name":null,"tabs":[{"cwd":null,"agent_name":null,"session":null,"width":1.0}],"active":0}],
-            "active":1,"zoom":2.0,"others_collapsed":true}"#;
+            "active":1,"zoom":2.0,"agents_collapsed":true}"#;
         let pane = |cwd: Option<&str>, agent: Option<&str>, session: Option<&str>, width| SavedPane {
             cwd: cwd.map(PathBuf::from),
             agent_name: agent.map(str::to_owned),
@@ -250,11 +251,20 @@ mod tests {
             sections: vec![],
             active: 1,
             zoom: 2.0,
-            others_collapsed: true,
+            agents_collapsed: true,
         };
         assert_eq!(serde_json::from_str::<State>(json).unwrap(), expected);
         let json: serde_json::Value = serde_json::from_str(json).unwrap();
         assert_eq!(serde_json::to_value(expected).unwrap(), json, "the format stays");
+    }
+
+    #[test]
+    fn ignores_whether_only_the_other_agents_were_collapsed() {
+        let json = r#"{"workspaces":[{"name":"fix","tabs":[{"cwd":"/a"}]}],"zoom":2.0,"others_collapsed":true}"#;
+        let state: State = serde_json::from_str(json).unwrap();
+        assert!(!state.agents_collapsed);
+        assert_eq!((state.tabs[0].name.as_deref(), state.zoom), (Some("fix"), 2.0));
+        assert!(serde_json::to_value(state).unwrap().get("others_collapsed").is_none());
     }
 
     #[test]
