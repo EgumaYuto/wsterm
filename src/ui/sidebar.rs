@@ -668,16 +668,25 @@ fn row(
         let alpha = if active { 28 } else { 12 };
         ui.painter().rect_filled(rect, 4.0, ui.visuals().text_color().gamma_multiply_u8(alpha));
     }
-    let mut inner = rect.shrink2(vec2(6.0, 2.0));
+    let detail = detail.map(|(text, muted)| RichText::new(text).small().color(muted));
+    // The heights depend on the font, so center the text.
+    let (name_height, detail_height) = ui.ctx().fonts_mut(|fonts| {
+        let mut height = |text: &RichText| text.font_height(fonts, ui.style());
+        (height(&name), detail.as_ref().map_or(0.0, height))
+    });
+    let mut inner = rect.shrink2(vec2(6.0, 0.0));
+    inner.min.y = rect.center().y - (name_height + detail_height) / 2.0;
     if let Some((mark, color)) = mark {
-        mark.paint(ui.painter(), inner.left_top() + vec2(4.0, 9.0), color);
+        mark.paint(ui.painter(), inner.left_top() + vec2(4.0, name_height / 2.0), color);
         inner.min.x += mark.width();
     }
-    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+    // Not the layout of `ui`, which centers the text again in some rows.
+    let layout = egui::Layout::top_down(egui::Align::Min);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(layout), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.add(egui::Label::new(name).truncate().selectable(false));
-        if let Some((detail, muted)) = detail {
-            ui.add(egui::Label::new(RichText::new(detail).small().color(muted)).truncate().selectable(false));
+        if let Some(detail) = detail {
+            ui.add(egui::Label::new(detail).truncate().selectable(false));
         }
     });
     response

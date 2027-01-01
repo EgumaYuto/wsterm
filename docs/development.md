@@ -21,7 +21,7 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/i18n.rs`: text in the user's language, from `locales/*.toml`
 - `src/themes.rs`: color themes offered in the settings
 - `src/style.rs`: reads and edits the configuration file; `src/config.toml` is the template written on first use
-- `src/terminal/`: fonts (`fonts.rs`) and colors (`colors.rs`) of the terminal
+- `src/terminal/`: fonts of the main and settings windows (`fonts.rs`), and colors of the terminal (`colors.rs`)
 - `src/terminal/session.rs`: PTY and terminal emulation (`alacritty_terminal`); one `Session` per shell
 - `src/terminal/view.rs`: `TermView`; its `show` runs `keyboard.rs` (keys and IME), `mouse.rs` and `paint.rs` in order
 - `src/terminal/link.rs`: finds URLs and OSC 8 links in the terminal
@@ -75,6 +75,7 @@ To add a clip, write a function like `panes` in `src/app/clips.rs` and add it to
 
 - In `App::ui`, decide `focused` before drawing the sidebar. Otherwise the Enter that confirms a rename also reaches the terminal in the same frame.
 - Type a command into a new shell with `Session::run`, not `write`. It waits until the shell reads single keys, since the terminal shows earlier input twice. Send answers to terminal queries with `reply`, because the shell may need them to get ready.
+- Text in the main window uses the configured font by default. The settings window keeps its own, through `fonts::with_settings_font`. Do not use `FontId::proportional` in the main window.
 - Do not lock `term` inside an egui `ctx` closure. The PTY thread can request a repaint while holding that lock, which risks a deadlock.
 - To fake `claude` in tests, symlink a system binary instead of copying it. macOS kills copied system binaries.
 - To try the app without touching your saved tabs, set `HOME` to a temporary directory.

@@ -177,7 +177,7 @@ If Claude Code is running there, cabostty shows a warning first. Press ⌘W or c
 - **Open a link** with ⌘click. Holding ⌘ underlines the link under the pointer. This works for `https://`, `http://` and `mailto:` links, including ones that wrap over several rows and ones a program attaches to other text.
 - **Scroll** with the trackpad or mouse wheel. 10,000 lines of scrollback are kept per pane. Typing scrolls back to the bottom.
 - When a program uses the mouse (such as Claude Code or vim), clicks and the wheel go to the program. Hold ⇧ to select text instead. ⌘click still opens links.
-- **Font size**: ⌘+ and ⌘- change it for all terminals, and ⌘0 goes back to the size in the settings.
+- **Font size**: ⌘+ and ⌘- change it for all terminals, and ⌘0 goes back to the size in the settings. The text around the terminals keeps its size.
 - Japanese input methods work as usual. The text being composed is shown at the cursor.
 
 ![Dragging selects a few words, a double-click selects a file name and a triple-click selects a line. ⌘C copies the line, ⌘V pastes it at the prompt, and Enter runs it.](media/select.en.webp)
@@ -234,7 +234,7 @@ Press ⌘, to open the settings in their own window. Changes show in the termina
 
 The settings have three pages:
 
-- **Appearance**: font, font size, line height, padding, sidebar width and background transparency (0% is opaque; the file stores it as `background_opacity`). The font list shows the monospaced fonts installed on your Mac.
+- **Appearance**: font, font size, line height, padding, sidebar width and background transparency (0% is opaque; the file stores it as `background_opacity`). The font applies to the terminal and to the rest of the main window, such as the sidebar, the title bar and the row of tabs. The font size and line height apply only to the terminal. The settings window always keeps its own font. The font list shows the monospaced fonts installed on your Mac.
 - **Colors**: pick one of the themes, or open **Customize colors** to set each color, including the 16 ANSI colors. The themes are [Catppuccin Mocha](https://catppuccin.com/) (the default), Tokyo Night, Dracula, Nord, Gruvbox Dark, One Dark, Solarized Dark, Solarized Light and Catppuccin Latte.
 - **General**: the language (English or Japanese), whether to resume Claude Code sessions, the current version and the switch for automatic updates.
 
@@ -253,8 +253,8 @@ You can edit it by hand. cabostty checks it about every 0.7 seconds and applies 
 | `[general]` `language` | `"en"` | `"en"` or `"ja"` (Japanese) |
 | `[update]` `auto` | `true` | `true` or `false`. Takes effect the next time cabostty starts |
 | `[claude]` `resume` | `true` | `true` or `false`. Whether to resume Claude Code sessions when restoring tabs |
-| `[font]` `family` | `"Menlo"` | Any installed font family. Use a monospaced one |
-| `[font]` `size` | `13.0` | 8 to 32 |
+| `[font]` `family` | `"Menlo"` | Any installed font family. Use a monospaced one. Applies to the whole main window |
+| `[font]` `size` | `13.0` | 8 to 32. Applies only to the terminal |
 | `[font]` `line_height` | `1.0` | 0.8 to 2.0. Values above 1.0 leave gaps in vertical box-drawing lines |
 | `[layout]` `padding` | `6.0` | 0 to 100 points around the terminal |
 | `[layout]` `sidebar_width` | `220.0` | 100 to 600 points |
