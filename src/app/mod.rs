@@ -31,6 +31,7 @@ use crate::terminal::view::TermView;
 use crate::ui::notices::Notices;
 use crate::ui::panes::Panes;
 use crate::ui::sidebar::{Rename, Sidebar};
+use crate::ui::tab_bar::TabBar;
 use crate::ui::title_bar::{title_bar, update_button};
 use crate::update::Updater;
 
@@ -472,7 +473,17 @@ impl App {
             // The sidebar shows the result in the next frame.
             ui.ctx().request_repaint();
         }
-        // Before the panes, so that they show the result in this frame.
+        // Before the tabs and panes, so that they show the result in this frame.
+        for command in commands {
+            self.run(&ui.ctx().clone(), command);
+        }
+        // Above the notices, so that those do not move the tabs.
+        let tab_bar = TabBar { model: &self.model, colors: &self.config.style.colors, close_armed: self.close_armed() };
+        let commands = tab_bar.show(ui);
+        if !commands.is_empty() {
+            // The row and the sidebar show the result in the next frame.
+            ui.ctx().request_repaint();
+        }
         for command in commands {
             self.run(&ui.ctx().clone(), command);
         }
@@ -613,6 +624,11 @@ mod tests {
         hints: Vec<Rect>,
         /// Colors of the texts drawn in the last frame.
         text_colors: Vec<(String, egui::Color32)>,
+        /// Centers of the dots in the accent color drawn in the last frame.
+        alerts: Vec<Pos2>,
+        /// Size of the window.
+        window: egui::Vec2,
+        fullscreen: bool,
         /// The app asked to close the window in the last frame.
         closing: bool,
         // Dropped last, after the shells.
@@ -639,6 +655,9 @@ mod tests {
                 fills: vec![],
                 hints: vec![],
                 text_colors: vec![],
+                alerts: vec![],
+                window: vec2(1100.0, 700.0),
+                fullscreen: false,
                 closing: false,
                 home,
             };
@@ -656,8 +675,9 @@ mod tests {
 
         fn frame(&mut self, events: Vec<Event>) {
             self.time += 1.0 / 60.0;
-            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1100.0, 700.0)));
-            let raw = egui::RawInput { screen_rect, time: Some(self.time), events, ..Default::default() };
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, self.window));
+            let mut raw = egui::RawInput { screen_rect, time: Some(self.time), events, ..Default::default() };
+            raw.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().fullscreen = Some(self.fullscreen);
             let app = &mut self.app;
             let mut output = self.ctx.run_ui(raw, |ui| {
                 app.step(ui.ctx());
@@ -672,6 +692,7 @@ mod tests {
             self.fills.clear();
             self.hints.clear();
             self.text_colors.clear();
+            self.alerts.clear();
             let accent = self.app.config.style.colors.accent;
             for clipped in output.shapes {
                 match clipped.shape {
@@ -695,6 +716,7 @@ mod tests {
                     Shape::LineSegment { points: [a, b], stroke } if a.y == b.y && stroke.color == accent => {
                         self.hints.push(Rect::from_two_pos(a, b));
                     }
+                    Shape::Circle(shape) if shape.fill == accent => self.alerts.push(shape.center),
                     // Only one of the two lines of a × goes down to the right.
                     Shape::LineSegment { points: [a, b], .. } if a.x < b.x && a.y < b.y => {
                         self.crosses.push(a + (b - a) / 2.0);
@@ -1080,8 +1102,9 @@ mod tests {
 
                 // Below its tab, and in the list of agents by the name of the tab.
                 let y = |text: &str, last: bool| {
+                    let sidebar = h.app.config.style.layout.sidebar_width;
                     let mut rows =
-                        h.texts.iter().filter(|(t, rect)| t == text && rect.right() < 300.0 && rect.top() > 28.0);
+                        h.texts.iter().filter(|(t, rect)| t == text && rect.right() < sidebar && rect.top() > 28.0);
                     let row = if last { rows.next_back() } else { rows.next() };
                     row.unwrap_or_else(|| panic!("{text} is not in {:?}", h.texts)).1.top()
                 };
@@ -2638,6 +2661,9 @@ mod tests {
             crosses: vec![],
             fills: vec![],
             hints: vec![],
+            alerts: vec![],
+            window: vec2(1100.0, 700.0),
+            fullscreen: false,
             text_colors: vec![],
             closing: false,
             home,
@@ -2946,5 +2972,357 @@ mod tests {
         // Saving again writes nothing, so the change was saved on exit.
         h.app.save();
         assert!(!dir.join("state.json").exists(), "the state was not saved");
+    }
+
+    impl Harness {
+        /// Where the row of tabs is, if it shows.
+        fn bar(&self) -> Rect {
+            let top = if self.fullscreen { 0.0 } else { 28.0 };
+            Rect::from_min_max(pos2(self.sidebar_right() + 8.0, top), pos2(self.window.x, top + 28.0))
+        }
+
+        /// The names in the row of tabs, from left to right. Empty while it is hidden.
+        fn bar_names(&mut self) -> Vec<String> {
+            self.frame(vec![]);
+            let bar = self.bar();
+            // The highlight of the active tab always shows. Without the row, the terminal is there.
+            if !self.fills.iter().any(|r| bar.contains(r.center()) && r.height() == 22.0) {
+                return vec![];
+            }
+            let mut names: Vec<_> = self.texts.iter().filter(|(_, rect)| bar.contains(rect.left_center())).collect();
+            names.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+            names.into_iter().map(|(name, _)| name.clone()).collect()
+        }
+
+        /// Position of a name in the row of tabs.
+        fn bar_tab(&mut self, label: &str) -> Pos2 {
+            self.frame(vec![]);
+            let bar = self.bar();
+            let name = self.texts.iter().find(|(text, rect)| text == label && bar.contains(rect.left_center()));
+            name.unwrap_or_else(|| panic!("{label} is not in {:?}", self.texts)).1.left_center() + vec2(2.0, 0.0)
+        }
+
+        /// The highlight of the active tab in the row, while the pointer is elsewhere.
+        fn bar_active(&mut self) -> Rect {
+            self.frame(vec![Event::PointerMoved(pos2(800.0, 400.0))]);
+            let bar = self.bar();
+            let marks: Vec<_> = self
+                .fills
+                .iter()
+                .filter(|r| bar.contains(r.center()) && r.height() == 22.0 && r.width() > 50.0)
+                .collect();
+            assert_eq!(marks.len(), 1, "{marks:?}");
+            *marks[0]
+        }
+
+        /// The × of a tab in the row, with the pointer on it.
+        fn bar_close(&mut self, label: &str) -> Pos2 {
+            let tab = self.bar_tab(label);
+            self.frame(vec![Event::PointerMoved(tab)]);
+            let bar = self.bar();
+            let crosses = self.crosses.iter().filter(|c| bar.contains(**c) && c.x > tab.x);
+            let cross = *crosses.min_by(|a, b| a.x.total_cmp(&b.x)).expect("a × shows");
+            self.frame(vec![Event::PointerMoved(cross)]);
+            cross
+        }
+
+        /// The `+`, which is right of the tabs. `tabs` is how many show in full width.
+        fn bar_plus(&self, tabs: usize) -> Pos2 {
+            self.bar().left_top() + vec2(4.0 + 180.0 * tabs as f32 + 13.0, 14.0)
+        }
+
+        fn label(&self) -> &str {
+            self.app.model.tabs[self.app.model.active].label()
+        }
+
+        /// Runs a command, to see that the active terminal gets the keyboard input.
+        fn check_input(&mut self) {
+            self.wait_for_shell();
+            self.enter("echo typed-$((40+2))");
+            self.wait("the terminal gets input", |app| screen(app).contains("typed-42"));
+        }
+    }
+
+    /// The tabs `a`, `b` and `c` in the section `work`, which also holds `sub` with `d` and `e`. `f` is outside.
+    fn with_bar(test: &str, active: usize) -> Harness {
+        let tab = |name: &str, section: &str| format!(r#"{{"name":"{name}","tabs":[{{}}]{section}}}"#);
+        let (sub, work) = (r#","section":1"#, r#","section":0"#);
+        let tabs = [tab("d", sub), tab("e", sub), tab("a", work), tab("b", work), tab("c", work), tab("f", "")];
+        let sections = r#"{"name":"work","parent":null},{"name":"sub","parent":0}"#;
+        let tabs = tabs.join(",");
+        start_with(test, &format!(r#"{{"workspaces":[{tabs}],"sections":[{sections}],"active":{active}}}"#))
+    }
+
+    #[test]
+    fn the_tab_bar_shows_the_section_of_the_active_tab() {
+        let mut h = with_bar("bar-section", 2);
+        assert_eq!(h.bar_names(), ["a", "b", "c"]);
+        let first = h.bar_active();
+        h.press(CMD, Key::Num4);
+        assert_eq!(h.bar_names(), ["a", "b", "c"]);
+        assert!(h.bar_active().left() >= first.right(), "the highlight moves to b");
+        h.press(CMD, Key::Num1);
+        assert_eq!(h.bar_names(), ["d", "e"]);
+        h.press(CMD, Key::Num6);
+        assert_eq!(h.bar_names(), [""; 0], "f is alone");
+
+        // Hidden in the sidebar, but not here.
+        h.press(CMD, Key::Num5);
+        h.app.model.toggle_section(1);
+        assert_eq!(h.bar_names(), ["a", "b", "c"]);
+        h.app.model.toggle_section(1);
+
+        let id = |h: &Harness, name: &str| h.app.model.tabs.iter().find(|t| t.label() == name).unwrap().id;
+        let (a, c, f) = (id(&h, "a"), id(&h, "c"), id(&h, "f"));
+        h.app.model.move_tab(c, Some(1), Some(a));
+        assert_eq!(h.bar_names(), ["c", "a", "b"]);
+        assert_eq!(h.bar_active(), first, "c is still active");
+        h.app.model.move_tab(f, Some(1), None);
+        assert_eq!(h.bar_names(), ["c", "a", "b", "f"]);
+        h.rename("new name");
+        assert_eq!(h.bar_names(), ["new name", "a", "b", "f"]);
+        h.app.model.move_tab(c, None, None);
+        assert_eq!(h.bar_names(), [""; 0], "it follows the active tab to another section");
+    }
+
+    #[test]
+    fn a_click_in_the_tab_bar_selects_the_tab() {
+        let mut h = with_bar("bar-select", 2);
+        let old = h.size(4);
+        h.press(CMD, Key::Plus);
+        let tab = h.bar_tab("b");
+        h.click(tab);
+        assert_eq!(h.label(), "b");
+        assert_ne!(h.size(4), old, "the pane was not drawn in the frame of the click");
+        h.check_input();
+    }
+
+    #[test]
+    fn the_plus_in_the_tab_bar_is_like_the_shortcut() {
+        let run = |test: &str, open: fn(&mut Harness)| {
+            let mut h = with_bar(test, 3);
+            h.wait_for_shell();
+            h.enter("cd /usr/share");
+            let dir = Some(PathBuf::from("/usr/share"));
+            h.wait("the directory changed", |app| app.active_cwd() == dir);
+            open(&mut h);
+            assert_eq!(h.app.model.active_pane().unwrap().cwd, dir, "opens in the same directory");
+            let result = (h.tree(), h.active());
+            h.check_input();
+            result
+        };
+        let click = run("bar-plus", |h| {
+            let plus = h.bar_plus(3);
+            h.click(plus);
+        });
+        assert_eq!(click, run("bar-plus-key", |h| h.press(CMD, Key::T)));
+        assert_eq!(click.0, ["work", " sub", "  1", "  2", " 3", " 4", " 5", " 7", "6"]);
+        assert_eq!(click.1, (5, 0));
+    }
+
+    #[test]
+    fn closing_in_the_tab_bar_asks_while_an_agent_runs() {
+        let mut h = with_bar("bar-agent", 2);
+        h.run_claude();
+        let count = h.app.model.tabs.len();
+        let close = h.bar_close("a");
+        h.click(close);
+        h.frame(vec![]);
+        assert_eq!(h.app.model.tabs.len(), count, "the first click only asks");
+        assert_eq!(h.app.close_armed(), Some(Target::Tab(h.app.model.tabs[2].id)));
+        let notice = h.texts.iter().find(|(text, _)| text == t!("notice.close_tab")).expect("the notice shows").1;
+        assert!(notice.top() >= h.bar().bottom(), "the notice is below the row");
+        assert_eq!(h.bar_close("a"), close, "the tabs stay where they are");
+        h.click(close);
+        assert_eq!(h.bar_names(), ["b", "c"]);
+        assert_eq!(h.label(), "b");
+    }
+
+    #[test]
+    fn a_double_click_in_the_tab_bar_closes_only_one_tab() {
+        let mut h = with_bar("bar-double", 2);
+        let close = h.bar_close("a");
+        h.click(close);
+        // b moves under the pointer.
+        h.frame(vec![]);
+        h.click_again(close);
+        h.click_again(close);
+        assert_eq!(h.bar_names(), ["b", "c"]);
+        // Later, a click is a new one.
+        h.click(close);
+        assert_eq!(h.bar_names(), [""; 0]);
+        assert_eq!(h.label(), "c");
+    }
+
+    #[test]
+    fn a_double_click_on_the_plus_closes_nothing() {
+        let mut h = with_bar("bar-double-plus", 2);
+        // At the right end of three tabs in full width, and with less and more room than that.
+        let fits = h.bar().left() + 8.0 + 3.0 * 180.0 + 26.0;
+        let mut hit = false;
+        for room in [-60.0, 0.0, 26.0, 60.0] {
+            h.window.x = fits + room;
+            h.frame(vec![]);
+            let plus = pos2(h.bar_plus(3).x + f32::min(room, 0.0), h.bar().center().y);
+            h.click(plus);
+            h.frame(vec![]);
+            let opened = h.app.model.active_term().unwrap();
+            assert!(opened > 6, "at {room}");
+            hit |= h.crosses.iter().any(|cross| cross.distance(plus) < 8.0);
+            h.click_again(plus);
+            assert!(h.app.sessions.contains_key(&opened), "at {room}");
+            for id in h.ids().concat().into_iter().filter(|&id| id > 6) {
+                h.app.close(id);
+            }
+            h.app.model.focus(3);
+        }
+        assert!(hit, "the × of the new tab was never where the + had been");
+    }
+
+    #[test]
+    fn a_click_in_the_tab_bar_ends_a_rename() {
+        let mut h = with_bar("bar-rename", 2);
+        h.press(CMD, Key::R);
+        h.frame(vec![Event::Text("a much longer name".into())]);
+        let tab = h.bar_tab("b");
+        h.click(tab);
+        h.frame(vec![]);
+        assert!(h.app.rename.is_none());
+        assert_eq!(h.bar_names(), ["a much longer name", "b", "c"]);
+        assert_eq!(h.label(), "b");
+        h.check_input();
+
+        // Closing the tab that is being renamed.
+        h.press(CMD, Key::R);
+        h.frame(vec![Event::Text("x".into())]);
+        let close = h.bar_close("b");
+        h.click(close);
+        h.frame(vec![]);
+        assert!(h.app.rename.is_none());
+        assert_eq!(h.bar_names(), ["a much longer name", "c"]);
+        h.check_input();
+    }
+
+    #[test]
+    fn the_terminal_makes_room_for_the_tab_bar() {
+        for fullscreen in [false, true] {
+            let mut h = Harness::new(if fullscreen { "bar-room-full" } else { "bar-room" });
+            h.fullscreen = fullscreen;
+            h.frame(vec![]);
+            let full = h.size(1);
+            assert_eq!(h.bar_names(), [""; 0], "one tab needs no row");
+            h.press(CMD, Key::T);
+            h.rename("second");
+            assert_eq!(h.bar_names().len(), 2);
+            assert!(h.size(2).rows < full.rows && h.size(2).cols == full.cols);
+            let first = h.bar_names()[0].clone();
+            let tab = h.bar_tab(&first);
+            h.click(tab);
+            assert_eq!(h.active(), (0, 0));
+            assert_eq!(h.size(1), h.size(2));
+            h.check_input();
+            let bottom = h.bar().bottom();
+            let typed = h.texts.iter().filter(|(text, _)| text.contains("typed"));
+            let tops: Vec<_> = typed.map(|(_, rect)| rect.top()).collect();
+            assert!(!tops.is_empty() && tops.iter().all(|&top| top >= bottom), "{tops:?}");
+
+            h.app.error = Some("broken".into());
+            h.frame(vec![]);
+            let error = h.texts.iter().find(|(text, _)| text == "broken").unwrap().1;
+            assert!(error.top() >= bottom, "the error is below the row");
+            h.app.error = None;
+
+            let close = h.bar_close("second");
+            h.click(close);
+            assert_eq!(h.ids(), [[1]]);
+            assert_eq!(h.bar_names(), [""; 0]);
+            assert_eq!(h.size(1), full, "the terminal uses the space again");
+        }
+    }
+
+    #[test]
+    fn many_tabs_scroll_to_the_active_one() {
+        let long = "a very long name that does not fit ".repeat(5);
+        let tabs: Vec<_> = (0..30).map(|i| format!(r#"{{"name":"{i} {long}","tabs":[{{}}]}}"#)).collect();
+        let mut h = start_with("bar-many", &format!(r#"{{"workspaces":[{}],"active":20}}"#, tabs.join(",")));
+        let check = |h: &mut Harness, what: &str| {
+            let (active, bar) = (h.bar_active(), h.bar());
+            assert!(active.width() > 80.0, "{what}: {active:?}");
+            // The + is right of the tabs.
+            let tabs = bar.with_max_x(bar.right() - 26.0).expand(1.0);
+            assert!(tabs.contains_rect(active), "{what}: {active:?} is not in {tabs:?}");
+            let label = h.label().to_owned();
+            let name = h.texts.iter().find(|(text, rect)| *text == label && bar.contains(rect.left_center()));
+            let name = name.unwrap_or_else(|| panic!("{what}: no name")).1;
+            assert!(active.contains_rect(name), "{what}: {name:?} is not in {active:?}");
+        };
+        check(&mut h, "at the start");
+        for key in [Key::OpenBracket, Key::CloseBracket] {
+            for _ in 0..30 {
+                h.press(SHIFT_CMD, key);
+                let what = format!("tab {}", h.app.model.active);
+                check(&mut h, &what);
+            }
+        }
+        for width in [1600.0, 700.0, 400.0] {
+            h.window.x = width;
+            check(&mut h, &format!("width {width}"));
+        }
+        h.window.x = 1100.0;
+        let (active, last) = (h.app.model.tabs[h.app.model.active].id, h.app.model.tabs[29].id);
+        h.app.model.move_tab(active, None, Some(last));
+        check(&mut h, "moved");
+        h.press(CMD, Key::T);
+        h.frame(vec![]);
+        h.rename("new");
+        check(&mut h, "opened");
+
+        // The user can scroll away from it, also with a wheel that only goes up and down.
+        let pos = h.bar().center();
+        h.frame(vec![Event::PointerMoved(pos)]);
+        let (unit, delta) = (egui::MouseWheelUnit::Point, vec2(0.0, 5000.0));
+        let (phase, source) = (egui::TouchPhase::Move, egui::MouseWheelSource::Unknown);
+        h.frame(vec![Event::MouseWheel { unit, delta, phase, source, modifiers: Modifiers::NONE }]);
+        for _ in 0..60 {
+            h.frame(vec![]);
+        }
+        let names = h.bar_names();
+        assert!(names[0].starts_with("0 ") && !names.contains(&"new".to_owned()), "{names:?}");
+
+        // The full name shows in a tooltip, and a click still selects.
+        h.frame(vec![Event::PointerMoved(pos2(800.0, 400.0))]);
+        let tab = h.bar_tab(&names[1]);
+        h.time += 1.0;
+        h.frame(vec![Event::PointerMoved(tab)]);
+        h.time += 1.0;
+        (0..3).for_each(|_| h.frame(vec![]));
+        let bottom = h.bar().bottom();
+        let tooltips = h.texts.iter().filter(|(t, r)| *t == names[1] && r.top() > tab.y && r.left() > 230.0);
+        assert!(tooltips.count() == 1, "{bottom}: {:?}", h.texts);
+        h.click(tab);
+        assert_eq!(h.label(), names[1]);
+        check(&mut h, "clicked");
+    }
+
+    #[test]
+    fn the_tab_bar_marks_an_agent_that_needs_an_answer() {
+        let mut h = with_bar("bar-alert", 3);
+        h.run_claude();
+        let alerts = |h: &mut Harness| {
+            h.frame(vec![]);
+            let bar = h.bar();
+            h.alerts.iter().copied().filter(|&dot| bar.contains(dot)).collect::<Vec<_>>()
+        };
+        h.set_own_status("busy");
+        assert_eq!(alerts(&mut h), []);
+        h.set_own_status("waiting");
+        // Also in a tab that is not active.
+        h.press(CMD, Key::Num3);
+        let dots = alerts(&mut h);
+        let (b, c) = (h.bar_tab("b"), h.bar_tab("c"));
+        assert!(dots.len() == 1 && dots[0].x < b.x && b.x - dots[0].x < 20.0 && b.x < c.x, "{dots:?} {b:?}");
+        h.press(CMD, Key::Num4);
+        h.set_own_status("idle");
+        assert_eq!(alerts(&mut h), []);
     }
 }

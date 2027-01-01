@@ -488,18 +488,8 @@ impl<'a> Sidebar<'a> {
         if !armed && (self.dragged.is_some() || !ui.rect_contains_pointer(row)) {
             return false;
         }
-        let colors = self.colors;
         let response = self.row_button(ui, row, 0, ("close", target));
-        let rect = response.rect;
-        let color = match (armed, response.hovered()) {
-            (true, _) => colors.accent,
-            (false, true) => colors.foreground,
-            (false, false) => colors.muted,
-        };
-        let cross = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(7.0));
-        let stroke = egui::Stroke::new(1.3, color);
-        ui.painter().line_segment([cross.left_top(), cross.right_bottom()], stroke);
-        ui.painter().line_segment([cross.right_top(), cross.left_bottom()], stroke);
+        paint_cross(ui.painter(), response.rect.center(), armed, response.hovered(), self.colors);
         let is_section = matches!(target, Target::Section(_));
         let text = if is_section { t!("sidebar.delete_section") } else { t!("sidebar.close_tab") };
         if !response.on_hover_text(text).clicked() {
@@ -530,6 +520,19 @@ impl<'a> Sidebar<'a> {
         }
         response
     }
+}
+
+/// The × of a close button. It has the accent color while it is `armed`: it waits for a second click.
+pub(super) fn paint_cross(painter: &Painter, center: Pos2, armed: bool, hovered: bool, colors: &Colors) {
+    let color = match (armed, hovered) {
+        (true, _) => colors.accent,
+        (false, true) => colors.foreground,
+        (false, false) => colors.muted,
+    };
+    let cross = Rect::from_center_size(center, egui::Vec2::splat(7.0));
+    let stroke = Stroke::new(1.3, color);
+    painter.line_segment([cross.left_top(), cross.right_bottom()], stroke);
+    painter.line_segment([cross.right_top(), cross.left_bottom()], stroke);
 }
 
 /// Dot color and text for what an agent is doing.

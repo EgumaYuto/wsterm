@@ -30,6 +30,7 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/ui/notices.rs`: messages above the panes; returns commands
 - `src/ui/settings.rs`: settings window
 - `src/ui/sidebar.rs`: sidebar and renaming; returns commands instead of changing the app
+- `src/ui/tab_bar.rs`: row of tabs above the panes; returns commands
 - `src/ui/title_bar.rs`: title bar of the main and settings windows, and the update button
 - `src/app/command.rs`: actions of the user as `Command`, and the shortcuts for them
 - `src/app/config.rs`: reads, applies and saves the configuration, and shows the settings window

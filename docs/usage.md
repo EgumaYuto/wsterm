@@ -16,7 +16,7 @@ cabostty updates itself only when it runs from `cabostty.app` in a folder it can
 
 The window has a sidebar on the left and a terminal on the right.
 
-- A **tab** is a group of terminals, usually for one repository or task. The sidebar lists them under "Tabs", and the title bar shows the name of the current one.
+- A **tab** is a group of terminals, usually for one repository or task. The sidebar lists them under "Tabs", and the title bar shows the name of the current one. When there are others next to it, they also show in a [row above the terminal](#the-row-of-tabs).
 - A **section** is a named group of tabs and other sections, like a directory. Sections are optional.
 - A **pane** is one shell. A tab starts with one pane. When it has two or more, they are shown side by side, with a line above the active one, and the sidebar lists them below the tab.
 - An **agent** is a pane where Claude Code is running. The sidebar shows it below its tab, and lists all of them under "Agents", until Claude Code exits.
@@ -29,7 +29,7 @@ With nothing to restore, cabostty opens one tab in `~/.cabostty/ws`, creating th
 
 | To | Do |
 |---|---|
-| Open a terminal in a new tab | ⌘T, or the `+` button at the top of the sidebar |
+| Open a terminal in a new tab | ⌘T, the `+` after the last tab above the terminal, or the `+` button at the top of the sidebar |
 | Choose a directory and open it in a new tab | ⌘O, or the 📂 button at the top of the sidebar |
 | Open a terminal in a new tab of a section | Point at the section in the sidebar and click `+` |
 | Open a background session of Claude Code | Click it under "Agents" in the sidebar |
@@ -37,7 +37,18 @@ With nothing to restore, cabostty opens one tab in `~/.cabostty/ws`, creating th
 
 ⌘T and ⌘D start in the working directory of the current terminal. The ⌘O dialog also starts there, and can create a new directory.
 
-![⌘T opens a terminal in a new tab, and ⌘D splits it into two panes. ⌘\[ and a click then switch between the panes, and a line above the active one moves along.](media/panes.en.webp)
+![⌘T opens a terminal in a new tab, which adds a row of tabs above the terminal, and ⌘D splits it into two panes. ⌘\[ and a click then switch between the panes, and a line above the active one moves along.](media/panes.en.webp)
+
+### The row of tabs
+
+The row above the terminal shows the tabs in the section of the current tab, or those outside any section if it is in none, in the order of the sidebar. Tabs in nested sections are not included. The row is hidden while it would have only one tab.
+
+- Click a tab to go to it, and × to close it. The × shows on the current tab and on the one under the pointer.
+- Click `+` to open a new tab at the end, like ⌘T.
+- A dot in the accent color marks a tab with an agent that needs your answer.
+- With many tabs, the names are cut off. Point at a tab to see its full name. If the tabs still do not fit, scroll the row sideways.
+
+Renaming and rearranging tabs work in the sidebar only.
 
 ### Sections
 
@@ -56,7 +67,7 @@ A new section starts with its name being edited. Type a name and press Enter, or
 
 ![A click on the folder with a plus adds a section, which is named “Work”. The same button on its row adds a section inside it, named “Web”. The + on that row opens a new tab there.](media/sections.en.webp)
 
-A new tab goes to the end of its section. ⌘T and ⌘O open it in the section of the active tab, or outside any section if that tab is in none. The buttons at the top of the sidebar, and background sessions of Claude Code, always open outside any section.
+A new tab goes to the end of its section. ⌘T, ⌘O and the `+` above the terminal open it in the section of the active tab, or outside any section if that tab is in none. The buttons at the top of the sidebar, and background sessions of Claude Code, always open outside any section.
 
 A collapsed section hides its tabs and sections, and everything in them keeps running. While the active tab is hidden, the collapsed section that holds it is highlighted. The "Agents" list still shows every agent. Adding a section inside a collapsed one, or renaming a hidden tab with ⌘R, expands what is needed to show the name being edited.
 
@@ -144,7 +155,8 @@ The "Agents" list shows agents by their tab's name. To give one its own name, pr
 |---|---|
 | Go to tab 1 to 9 | ⌘1 to ⌘9 |
 | Go to the next or previous tab | ⇧⌘] / ⇧⌘[ |
-| Go to a tab or an agent | Click it in the sidebar |
+| Go to a tab | Click it in the sidebar or above the terminal |
+| Go to an agent | Click it in the sidebar |
 | Go to the next or previous pane | ⌘] / ⌘[, or ⌥⌘→ / ⌥⌘← |
 | Go to a pane | Click it, or click it below its tab in the sidebar |
 
@@ -154,7 +166,7 @@ Drag the line between two panes to change their widths. Double-click it to make 
 
 ### Closing
 
-⌘W closes the active pane. To close a tab with all its panes, point at it in the sidebar and click ×. A pane also closes when its shell exits, for example with `exit`. A tab disappears with its last pane, and cabostty quits when no tab is left. Sections stay, and the next launch opens a new tab outside them.
+⌘W closes the active pane. To close a tab with all its panes, point at it in the sidebar or above the terminal and click ×. A pane also closes when its shell exits, for example with `exit`. A tab disappears with its last pane, and cabostty quits when no tab is left. Sections stay, and the next launch opens a new tab outside them.
 
 If Claude Code is running there, cabostty shows a warning first. Press ⌘W or click × again within 3 seconds to close it.
 
