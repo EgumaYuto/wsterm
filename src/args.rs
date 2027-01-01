@@ -95,7 +95,8 @@ fn read(args: &[String], cwd: Option<&Path>) -> Option<Vec<String>> {
             "--session-id" => {
                 value()?;
             }
-            "--agent" | "--model" | "--settings" | "--plugin-dir" => keep(name, value()?)?,
+            "-n" => keep("--name", value()?)?,
+            "--agent" | "--model" | "--name" | "--settings" | "--plugin-dir" => keep(name, value()?)?,
             "--add-dir" => {
                 keep(name, value()?)?;
                 // Takes several values, but only one after `=`.
@@ -112,7 +113,7 @@ fn read(args: &[String], cwd: Option<&Path>) -> Option<Vec<String>> {
 /// The argument as one word. None if its file or directory does not exist, which is also so for JSON and for a
 /// prompt after `--add-dir`.
 fn checked(name: &str, value: &str, cwd: Option<&Path>) -> Option<String> {
-    let arg = if matches!(name, "--agent" | "--model") {
+    let arg = if matches!(name, "--agent" | "--model" | "--name") {
         format!("{name}={value}")
     } else {
         let path = Path::new(value);
@@ -190,6 +191,12 @@ mod tests {
         );
         assert_eq!(read(&["--add-dir=dir", "--add-dir=-dir", "prompt"]), dirs);
         assert_eq!(dirs.clone().check(), dirs, "saved ones stay the same");
+        let name = "it's \"my\" $(date) 名前";
+        for args in [&["--name", name][..], &["-n", name, "prompt"], &[&format!("--name={name}"), "-c"]] {
+            let named = repeat(&[format!("--name={name}")]);
+            assert_eq!(read(args), named);
+            assert_eq!(named.clone().check(), named);
+        }
         assert_eq!(read(&["--model=-x"]), repeat(&["--model=-x".into()]));
         assert_eq!(
             read(&["--model=a", "--model=b", "--model=a"]),
@@ -243,7 +250,13 @@ mod tests {
             &["--model=\u{fffd}"],
             &["--continue=x"],
             &["--session-id"],
-            &["-n", "name"],
+            &["--name"],
+            &["--name="],
+            &["-n"],
+            &["-n", "-x"],
+            &["-n", "a\nb"],
+            &["--name=a\u{1b}b"],
+            &["-nname"],
             &["-cp"],
             &["-"],
             &[""],
