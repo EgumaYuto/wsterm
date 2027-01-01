@@ -1,10 +1,11 @@
-//! Loads the fonts: the configured one for the main window, and a fixed one for the settings window.
+//! Loads the fonts: the configured one for the main window, a fixed one for the settings window, and the icons.
 
 use std::sync::Arc;
 
 use eframe::egui::{self, FontFamily};
 
 use crate::i18n::t;
+use crate::ui::icons;
 
 /// Font family for bold text in the main window. The regular one is `FontFamily::Monospace`.
 pub const BOLD: &str = "bold";
@@ -29,6 +30,9 @@ pub fn with_settings_font<R>(ctx: &egui::Context, show: impl FnOnce() -> R) -> R
 /// Loads fonts. If `family` is not installed, uses Menlo and returns an error.
 pub fn install_fonts(ctx: &egui::Context, family: &str) -> Result<(), String> {
     let mut fonts = egui::FontDefinitions::default();
+    // On their own, so that no other font changes them.
+    fonts.font_data.insert(icons::FAMILY.to_owned(), Arc::new(icons::font()));
+    fonts.families.insert(FontFamily::Name(icons::FAMILY.into()), vec![icons::FAMILY.to_owned()]);
     let bold = FontFamily::Name(BOLD.into());
     let mut mono = fonts.families[&FontFamily::Monospace].clone();
     let mut bold_list = mono.clone();

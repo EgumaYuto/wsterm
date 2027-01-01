@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the licenses of the libraries built into cabostty.
+"""Write the licenses of the libraries and icons built into cabostty.
 
 Usage: licenses.py OUTPUT TARGET...
 """
@@ -20,6 +20,8 @@ FALLBACK = {
     "github.com/emilk/egui": "egui.txt",
     "github.com/madsmtm/objc2": "objc2.txt",
 }
+# What the app contains besides crates: name -> file in licenses/.
+OTHERS = {"Lucide icons (ISC AND MIT)": "lucide.txt"}
 
 
 def cargo(*args):
@@ -66,12 +68,14 @@ def main():
         for path in files:
             text = path.read_text(encoding="utf-8", errors="replace").strip()
             texts.setdefault(text, []).append(name)
+    for name, file in OTHERS.items():
+        texts.setdefault((ROOT / "licenses" / file).read_text(encoding="utf-8").strip(), []).append(name)
     if missing:
         sys.exit("No license text for: " + ", ".join(missing) + "\nSee licenses/README.md.")
 
     rule = "=" * 80
     with open(output, "w", encoding="utf-8") as out:
-        out.write("cabostty contains the libraries below, under these licenses.\n")
+        out.write("cabostty contains the libraries and icons below, under these licenses.\n")
         out.write("See rust-standard-library.html for the Rust standard library.\n")
         for text, names in texts.items():
             out.write(f"\n{rule}\n" + "\n".join(dict.fromkeys(names)) + f"\n{rule}\n\n{text}\n")

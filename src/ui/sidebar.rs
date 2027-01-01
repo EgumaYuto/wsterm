@@ -2,11 +2,12 @@
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
-    self, Color32, DragAndDrop, Key, Painter, PointerButton, Pos2, Rect, RichText, Sense, Shape, Stroke, TextStyle,
+    self, Color32, DragAndDrop, Key, Painter, PointerButton, Pos2, Rect, RichText, Sense, Stroke, TextStyle,
     TextWrapMode, Ui, WidgetText, pos2, vec2,
 };
 
 use super::directory_menu;
+use super::icons::Icon;
 use crate::app::command::{Command, Destination, Target};
 use crate::i18n::t;
 use crate::model::{Item, Model, OtherAgent, Pane, Place, Section, Status, Tab};
@@ -18,6 +19,9 @@ const INDENT: f32 = 14.0;
 
 /// Height of a row without details.
 const ROW_HEIGHT: f32 = 22.0;
+
+/// Width that the three buttons of a section cover at the right end of its row.
+const SECTION_BUTTONS: f32 = 57.0;
 
 /// Near the ends of the list, dragging scrolls it. The height of that area, and of the empty space that shows
 /// at the end of a long list to drop things on.
@@ -96,17 +100,16 @@ impl<'a> Sidebar<'a> {
         let fits = ui.horizontal(|ui| {
             let buttons = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(buttons, |ui| {
-                if ui.small_button("+").on_hover_text(t!("sidebar.new_terminal")).clicked() {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if self.top_button(ui, Icon::Plus).on_hover_text(t!("sidebar.new_terminal")).clicked() {
                     self.commands.push(Command::Open(Destination::In(None)));
                 }
-                let button = ui.small_button("📂");
+                let button = self.top_button(ui, Icon::FolderOpen);
                 directory_menu::set_button(ui.ctx(), button.rect);
                 if button.on_hover_text(t!("sidebar.open_directory")).clicked() {
                     self.commands.push(Command::OpenDirectory(Destination::In(None)));
                 }
-                let button = ui.add(egui::Button::new("").small().min_size(vec2(20.0, 0.0)));
-                new_section_icon(ui.painter(), button.rect.center(), ui.style().interact(&button).text_color());
-                if button.on_hover_text(t!("sidebar.new_section")).clicked() {
+                if self.top_button(ui, Icon::FolderPlus).on_hover_text(t!("sidebar.new_section")).clicked() {
                     self.commands.push(Command::NewSection(None));
                 }
                 let fits = heading.size().x <= ui.available_width();
@@ -313,23 +316,19 @@ impl<'a> Sidebar<'a> {
             return;
         }
         let collapsed = section.collapsed;
-        let mark = Some((Mark::Section { collapsed }, self.colors.muted));
+        let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ROW_HEIGHT));
+        let pointed = self.dragged.is_none() && ui.rect_contains_pointer(area);
+        let room = if pointed { area.width() - SECTION_BUTTONS } else { f32::INFINITY };
+        let mark = Some((Mark::Section { collapsed, room }, self.colors.muted));
         // Stands in for the row of the active tab. Only the outermost collapsed section shows.
         let active = collapsed && self.model.holds_active(section.id);
         let r = self.draggable_row(ui, target, active, mark, RichText::new(&section.name));
-        if self.dragged.is_none() && ui.rect_contains_pointer(r.rect) {
-            let foreground = self.colors.foreground;
-            let color = |r: &egui::Response| if r.hovered() { foreground } else { self.colors.muted };
-            let button = self.row_button(ui, r.rect, 1, ("new tab", target));
-            let stroke = Stroke::new(1.3, color(&button));
-            let center = button.rect.center();
-            ui.painter().line_segment([center - vec2(4.0, 0.0), center + vec2(4.0, 0.0)], stroke);
-            ui.painter().line_segment([center - vec2(0.0, 4.0), center + vec2(0.0, 4.0)], stroke);
+        if pointed {
+            let button = self.row_button(ui, r.rect, 1, ("new tab", target), Icon::Plus, false);
             if button.on_hover_text(t!("sidebar.new_tab_inside")).clicked() {
                 self.commands.push(Command::Open(Destination::In(Some(section.id))));
             }
-            let button = self.row_button(ui, r.rect, 2, ("new section", target));
-            new_section_icon(ui.painter(), button.rect.center(), color(&button));
+            let button = self.row_button(ui, r.rect, 2, ("new section", target), Icon::FolderPlus, false);
             if button.on_hover_text(t!("sidebar.new_section_inside")).clicked() {
                 self.commands.push(Command::NewSection(Some(section.id)));
             }
@@ -378,7 +377,7 @@ impl<'a> Sidebar<'a> {
                 let parts = [pane.agent_label(), status].into_iter().filter(|s| !s.is_empty());
                 ((Mark::Dot, dot), parts.collect::<Vec<_>>().join(" · "))
             } else {
-                ((Mark::Shell, self.colors.muted), shell_label(pane))
+                ((Mark::Icon(Icon::Prompt), self.colors.muted), shell_label(pane))
             };
             let name = RichText::new(text).small().color(self.colors.muted);
             let r = ui.horizontal(|ui| {
@@ -455,8 +454,8 @@ impl<'a> Sidebar<'a> {
     fn other_agent(&mut self, ui: &mut Ui, agent: &OtherAgent) -> bool {
         let (color, status) = status_look(agent.status, self.colors);
         let (mark, place) = match agent.place {
-            Place::Background => (Mark::Background, t!("agent.background")),
-            Place::Terminal => (Mark::Terminal, t!("agent.terminal")),
+            Place::Background => (Mark::Icon(Icon::Layers), t!("agent.background")),
+            Place::Terminal => (Mark::Icon(Icon::Terminal), t!("agent.terminal")),
         };
         let detail = [status, place].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
         let detail = Some((detail.as_str(), self.colors.muted));
@@ -503,15 +502,29 @@ impl<'a> Sidebar<'a> {
         if !armed && (self.dragged.is_some() || !ui.rect_contains_pointer(row)) {
             return false;
         }
-        let response = self.row_button(ui, row, 0, ("close", target));
-        paint_cross(ui.painter(), response.rect.center(), armed, response.hovered(), self.colors);
+        let response = self.row_button(ui, row, 0, ("close", target), Icon::Close, armed);
         let is_section = matches!(target, Target::Section(_));
         let text = if is_section { t!("sidebar.delete_section") } else { t!("sidebar.close_tab") };
         response.on_hover_text(text).clicked()
     }
 
-    /// The background of a button over a row. `slot` counts from the right end.
-    fn row_button(&self, ui: &Ui, row: Rect, slot: u8, id: impl egui::AsIdSalt) -> egui::Response {
+    /// A button beside the heading.
+    fn top_button(&self, ui: &mut Ui, icon: Icon) -> egui::Response {
+        let (_, button) = ui.allocate_exact_size(vec2(24.0, 20.0), Sense::click());
+        icon.paint_button(ui, &button, false, self.colors);
+        button
+    }
+
+    /// A button over a row. `slot` counts from the right end.
+    fn row_button(
+        &self,
+        ui: &Ui,
+        row: Rect,
+        slot: u8,
+        id: impl egui::AsIdSalt,
+        icon: Icon,
+        armed: bool,
+    ) -> egui::Response {
         // Senses drags too, so that they do not move the row.
         let center = row.right_center() - vec2(12.0 + 18.0 * f32::from(slot), 0.0);
         let rect = Rect::from_center_size(center, egui::Vec2::splat(16.0));
@@ -519,24 +532,9 @@ impl<'a> Sidebar<'a> {
         let colors = self.colors;
         // Cover the end of a long name.
         ui.painter().rect_filled(rect.expand(1.0), 4.0, colors.sidebar.lerp_to_gamma(colors.foreground, 0.12));
-        if response.hovered() {
-            ui.painter().rect_filled(rect, 4.0, colors.foreground.gamma_multiply(0.15));
-        }
+        icon.paint_button(ui, &response, armed, colors);
         response
     }
-}
-
-/// The × of a close button. It has the accent color while it is `armed`: it waits for a second click.
-pub(super) fn paint_cross(painter: &Painter, center: Pos2, armed: bool, hovered: bool, colors: &Colors) {
-    let color = match (armed, hovered) {
-        (true, _) => colors.accent,
-        (false, true) => colors.foreground,
-        (false, false) => colors.muted,
-    };
-    let cross = Rect::from_center_size(center, egui::Vec2::splat(7.0));
-    let stroke = Stroke::new(1.3, color);
-    painter.line_segment([cross.left_top(), cross.right_bottom()], stroke);
-    painter.line_segment([cross.right_top(), cross.left_bottom()], stroke);
 }
 
 /// Drops the commands of a click if it is a later click of a double or triple click, and the first one was on
@@ -589,34 +587,18 @@ fn shell_label(pane: &Pane) -> String {
     }
 }
 
-/// Outline of a folder.
-fn folder(painter: &Painter, center: Pos2, stroke: Stroke) {
-    let points = [(-5.0, -4.0), (-1.5, -4.0), (0.0, -2.5), (5.0, -2.5), (5.0, 4.0), (-5.0, 4.0)];
-    painter.add(Shape::closed_line(points.map(|(x, y)| center + vec2(x, y)).into(), stroke));
-}
-
-/// A folder with a plus in it.
-fn new_section_icon(painter: &Painter, center: Pos2, color: Color32) {
-    let stroke = Stroke::new(1.0, color);
-    folder(painter, center, stroke);
-    let plus = center + vec2(0.0, 0.75);
-    painter.line_segment([plus - vec2(2.0, 0.0), plus + vec2(2.0, 0.0)], stroke);
-    painter.line_segment([plus - vec2(0.0, 2.0), plus + vec2(0.0, 2.0)], stroke);
-}
-
 /// What stands before a name. The shapes of agents differ, so that the color is free for the status.
 #[derive(Clone, Copy)]
 enum Mark {
-    /// A triangle that points down while the section is expanded, and a folder.
-    Section { collapsed: bool },
+    /// Shows whether the section is collapsed, and a folder. In a narrow sidebar, leaves out what does not fit in
+    /// the `room` from the left end of the row to the buttons.
+    Section {
+        collapsed: bool,
+        room: f32,
+    },
     /// An agent in one of our panes.
     Dot,
-    /// A pane without an agent: a prompt.
-    Shell,
-    /// Two stacked sheets.
-    Background,
-    /// A window with a prompt.
-    Terminal,
+    Icon(Icon),
 }
 
 impl Mark {
@@ -626,45 +608,24 @@ impl Mark {
     }
 
     fn paint(self, painter: &Painter, center: Pos2, color: Color32) {
-        let stroke = Stroke::new(1.2, color);
-        let at = |x: f32, y: f32| center + vec2(x, y);
         match self {
-            Self::Section { collapsed } => {
-                triangle(painter, center, collapsed, color);
-                folder(painter, at(13.0, 0.0), Stroke::new(1.0, color));
+            Self::Section { collapsed, room } => {
+                if room >= 14.0 {
+                    Icon::disclosure(collapsed).paint(painter, center, color);
+                }
+                if room >= 29.0 {
+                    Icon::Folder.paint(painter, center + vec2(13.0, 0.0), color);
+                }
             }
             Self::Dot => {
                 painter.circle_filled(center, 3.5, color);
             }
-            Self::Shell => prompt(painter, center, stroke),
-            Self::Background => {
-                painter.rect_filled(Rect::from_min_max(at(-5.0, -1.5), at(2.0, 4.5)), 1.0, color);
-                painter.add(Shape::line(vec![at(-2.5, -4.0), at(4.5, -4.0), at(4.5, 2.0)], stroke));
-            }
-            Self::Terminal => {
-                let window = Rect::from_min_max(at(-5.5, -4.5), at(5.5, 4.5));
-                painter.rect_stroke(window, 1.5, stroke, egui::StrokeKind::Inside);
-                prompt(painter, center, stroke);
-            }
+            Self::Icon(icon) => icon.paint(painter, center, color),
         }
     }
 }
 
-/// `>_`
-fn prompt(painter: &Painter, center: Pos2, stroke: Stroke) {
-    let at = |x: f32, y: f32| center + vec2(x, y);
-    painter.add(Shape::line(vec![at(-2.5, -2.0), at(-0.5, 0.0), at(-2.5, 2.0)], stroke));
-    painter.line_segment([at(0.5, 2.0), at(3.0, 2.0)], stroke);
-}
-
-/// Points right while something is collapsed, and down while it shows.
-fn triangle(painter: &Painter, center: Pos2, collapsed: bool, color: Color32) {
-    let points =
-        if collapsed { [(-2.0, -3.5), (2.5, 0.0), (-2.0, 3.5)] } else { [(-3.5, -2.0), (3.5, -2.0), (0.0, 2.5)] };
-    painter.add(Shape::convex_polygon(points.map(|(x, y)| center + vec2(x, y)).into(), color, Stroke::NONE));
-}
-
-/// A heading with a triangle that points down while its list shows. An `alert` gives it the accent color.
+/// A heading that shows whether its list is collapsed. An `alert` gives it the accent color.
 /// Returns true when it is clicked.
 fn collapsible_heading(ui: &mut Ui, text: &str, collapsed: bool, alert: bool, colors: &Colors) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::click());
@@ -673,7 +634,7 @@ fn collapsible_heading(ui: &mut Ui, text: &str, collapsed: bool, alert: bool, co
         (false, true) => colors.foreground,
         (false, false) => colors.muted,
     };
-    triangle(ui.painter(), pos2(rect.left() + 4.0, rect.center().y), collapsed, color);
+    Icon::disclosure(collapsed).paint(ui.painter(), pos2(rect.left() + 4.0, rect.center().y), color);
     let label = egui::Label::new(RichText::new(text).color(color).small()).truncate().selectable(false);
     let text_rect = rect.with_min_x(rect.left() + 12.0);
     ui.scope_builder(

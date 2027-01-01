@@ -697,6 +697,7 @@ mod tests {
     use crate::model::Item;
     use crate::notify::{self, Request};
     use crate::state::{State, Store};
+    use crate::ui::icons::{self, Icon};
     use crate::update::{self, Update};
     use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, pos2, vec2};
     use std::os::unix::fs::PermissionsExt;
@@ -760,12 +761,12 @@ mod tests {
         app: App,
         ctx: egui::Context,
         time: f64,
-        /// Texts drawn in the last frame.
+        /// Texts drawn in the last frame, without the icons.
         texts: Vec<(String, Rect)>,
+        /// Glyphs of the icons drawn in the last frame.
+        icons: Vec<(String, Rect)>,
         /// Texts of the last frame that are cut off at the top or bottom.
         cut_off: Vec<String>,
-        /// Centers of the × buttons drawn in the last frame.
-        crosses: Vec<Pos2>,
         /// Filled rectangles drawn in the last frame.
         fills: Vec<Rect>,
         /// Lines and outlines in the accent color drawn in the sidebar in the last frame, such as where a dragged
@@ -803,8 +804,8 @@ mod tests {
                 ctx,
                 time: 0.0,
                 texts: vec![],
+                icons: vec![],
                 cut_off: vec![],
-                crosses: vec![],
                 fills: vec![],
                 hints: vec![],
                 text_colors: vec![],
@@ -848,15 +849,19 @@ mod tests {
             let close = egui::ViewportCommand::Close;
             self.closing = output.viewport_output[&egui::ViewportId::ROOT].commands.contains(&close);
             self.texts.clear();
+            self.icons.clear();
             self.cut_off.clear();
-            self.crosses.clear();
             self.fills.clear();
             self.hints.clear();
             self.text_colors.clear();
             self.alerts.clear();
             let accent = self.app.config.style.colors.accent;
+            let icons = egui::FontFamily::Name(icons::FAMILY.into());
             for clipped in output.shapes {
                 match clipped.shape {
+                    Shape::Text(text) if text.galley.job.sections.iter().any(|s| s.format.font_id.family == icons) => {
+                        self.icons.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
+                    }
                     Shape::Text(text) => {
                         if let Some(section) = text.galley.job.sections.first() {
                             let color = match section.format.color {
@@ -878,10 +883,6 @@ mod tests {
                         self.hints.push(Rect::from_two_pos(a, b));
                     }
                     Shape::Circle(shape) if shape.fill == accent => self.alerts.push(shape.center),
-                    // Only one of the two lines of a × goes down to the right.
-                    Shape::LineSegment { points: [a, b], .. } if a.x < b.x && a.y < b.y => {
-                        self.crosses.push(a + (b - a) / 2.0);
-                    }
                     _ => {}
                 }
             }
@@ -963,12 +964,24 @@ mod tests {
             row.unwrap_or_else(|| panic!("{label} is not in {:?}", self.texts)).1.center()
         }
 
+        /// Where this icon was drawn in the last frame.
+        fn find_icons(&self, icon: Icon) -> Vec<Pos2> {
+            let glyph = icon.glyph().to_string();
+            self.icons.iter().filter(|(text, _)| *text == glyph).map(|(_, rect)| rect.center()).collect()
+        }
+
+        /// A button beside the heading of the sidebar, which comes before all other icons.
+        fn top_button(&mut self, icon: Icon) -> Pos2 {
+            self.frame(vec![]);
+            *self.find_icons(icon).first().unwrap_or_else(|| panic!("no {icon:?} in {:?}", self.icons))
+        }
+
         /// Clicks the × of a tab, which shows while the pointer is on its row.
         fn click_close(&mut self, label: &str) {
             let row = self.row(label);
             self.frame(vec![Event::PointerMoved(row)]);
-            let cross = self.crosses.iter().find(|c| (c.y - row.y).abs() < 11.0);
-            let cross = *cross.unwrap_or_else(|| panic!("no × for {label}"));
+            let cross = self.find_icons(Icon::Close).into_iter().find(|c| (c.y - row.y).abs() < 11.0);
+            let cross = cross.unwrap_or_else(|| panic!("no × for {label}"));
             self.click(cross);
         }
 
@@ -2020,7 +2033,7 @@ mod tests {
     #[test]
     fn sidebar_opens_a_terminal() {
         let mut h = Harness::new("sidebar-open");
-        let plus = h.row("+");
+        let plus = h.top_button(Icon::Plus);
         h.click(plus);
         assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2]], (1, 0)));
     }
@@ -2382,8 +2395,8 @@ mod tests {
 
         /// Adds an outermost section with the button at the top.
         fn new_section(&mut self) {
-            let open = self.row("📂");
-            self.click(open - vec2(26.0, 0.0));
+            let button = self.top_button(Icon::FolderPlus);
+            self.click(button);
             self.frame(vec![]);
         }
 
@@ -2439,7 +2452,7 @@ mod tests {
         h.press(CMD, Key::T);
         assert_eq!(h.tree(), ["work", " api", "  2", "  3", "1"], "in the section of the active tab");
         h.click_section_button("work", 1);
-        let plus = h.row("+");
+        let plus = h.top_button(Icon::Plus);
         h.click(plus);
         assert_eq!(h.tree(), ["work", " api", "  2", "  3", " 4", "1", "5"], "the button at the top");
         h.press(CMD, Key::T);
@@ -2484,7 +2497,7 @@ mod tests {
             let ways: [(&str, Open); 4] = [
                 ("the shortcut", |h| h.press(CMD, Key::T)),
                 ("the sidebar", |h| {
-                    let plus = h.row("+");
+                    let plus = h.top_button(Icon::Plus);
                     h.click(plus);
                 }),
                 ("the section", |h| h.click_section_button("work", 1)),
@@ -3241,8 +3254,8 @@ mod tests {
             ctx,
             time: 0.0,
             texts: vec![],
+            icons: vec![],
             cut_off: vec![],
-            crosses: vec![],
             fills: vec![],
             hints: vec![],
             alerts: vec![],
@@ -3353,8 +3366,14 @@ mod tests {
                 assert_eq!(h.app.config.error, None);
                 let text = h.texts.iter().find(|(text, _)| text == heading).unwrap().1;
                 let row = Rect::from_min_max(pos2(0.0, 28.0), pos2(width, 60.0));
-                let buttons: Vec<_> = h.fills.iter().filter(|r| row.contains_rect(**r)).collect();
-                assert_eq!(buttons.len(), 3, "{family} {width}: {:?}", h.fills);
+                let buttons = [Icon::FolderPlus, Icon::FolderOpen, Icon::Plus].map(|icon| {
+                    let center = h.top_button(icon);
+                    h.frame(vec![Event::PointerMoved(center)]);
+                    let button = h.fills.iter().find(|r| r.contains(center) && r.height() == 20.0);
+                    *button.unwrap_or_else(|| panic!("{family} {width} {icon:?}: {:?}", h.fills))
+                });
+                assert!(buttons.iter().all(|b| b.width() >= 24.0 && row.contains_rect(*b)), "{width}: {buttons:?}");
+                assert!(buttons.windows(2).all(|b| b[0].right() < b[1].left()), "{width}: {buttons:?}");
                 assert!(row.x_range().contains(text.left()) && row.x_range().contains(text.right()));
                 assert!(!buttons.iter().any(|b| b.intersects(text)), "{family} {width}: {text:?}, {buttons:?}");
                 assert_eq!(buttons.iter().all(|b| b.y_range().contains(text.center().y)), beside, "{family} {width}");
@@ -3382,6 +3401,54 @@ mod tests {
     }
 
     #[test]
+    fn icons_do_not_overlap_in_a_narrow_sidebar() {
+        let mut h = Harness::new("icons-narrow");
+        h.new_section();
+        h.enter("a");
+        h.click_section_button("a", 2);
+        h.enter("b");
+        h.click_section_button("b", 2);
+        h.enter("c");
+        for width in [100.0, 110.0, 130.0, 220.0] {
+            h.home.configure(&format!("[layout]\nsidebar_width = {width}"));
+            h.poll();
+            for name in ["a", "b", "c"] {
+                let row = h.row(name);
+                h.frame(vec![Event::PointerMoved(row)]);
+                let on_row: Vec<_> = h.icons.iter().filter(|(_, rect)| rect.y_range().contains(row.y)).collect();
+                // The buttons always show, and the triangle and the folder if there is room.
+                assert!(on_row.len() >= 3 && (width < 200.0 || on_row.len() == 5), "{name} at {width}: {on_row:?}");
+                for (i, (_, a)) in on_row.iter().enumerate() {
+                    assert!(!on_row[..i].iter().any(|(_, b)| a.intersects(*b)), "{name} at {width}: {on_row:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn icons_do_not_depend_on_the_font_or_the_zoom() {
+        let mut h = with_bar("icons", 2);
+        h.press(CMD, Key::D);
+        let row = h.row("work");
+        h.frame(vec![Event::PointerMoved(row)]);
+        // In the order they are drawn.
+        let icons = |h: &Harness| h.icons.iter().map(|(icon, rect)| (icon.clone(), rect.size())).collect::<Vec<_>>();
+        let before = icons(&h);
+        for icon in [Icon::FolderPlus, Icon::FolderOpen, Icon::Plus, Icon::Folder, Icon::ChevronDown, Icon::Prompt] {
+            assert!(!h.find_icons(icon).is_empty(), "{icon:?} in {before:?}");
+        }
+        (0..6).for_each(|_| h.press(CMD, Key::Plus));
+        h.frame(vec![Event::PointerMoved(row)]);
+        assert_eq!(icons(&h), before);
+        for family in ["Courier New", "Arial Narrow"] {
+            h.set_font(family);
+            let row = h.row("work");
+            h.frame(vec![Event::PointerMoved(row)]);
+            assert_eq!(icons(&h), before, "{family}");
+        }
+    }
+
+    #[test]
     fn names_fit_their_rows_in_any_font() {
         const PANE: &str = "Ågjy ペイン";
         let mut h = Harness::with_panes("font-rows");
@@ -3391,10 +3458,9 @@ mod tests {
         for family in ["Menlo", "Courier New", "Monaco", "Andale Mono", "PT Mono", "Arial Narrow"] {
             h.set_font(family);
             assert_eq!(h.app.config.error, None);
-            for c in MIXED.chars().chain("▶📂…".chars()).filter(|c| *c != ' ') {
-                // The app adds the emoji of macOS only in a real window.
+            for c in MIXED.chars().chain("…".chars()).filter(|c| *c != ' ') {
                 let known = h.ctx.fonts_mut(|f| f.has_glyph(&egui::FontId::monospace(13.0), c));
-                assert!(known || c == '📂', "{c} in {family}");
+                assert!(known, "{c} in {family}");
             }
             for name in [MIXED, PANE] {
                 let row = h.row(name);
@@ -3632,8 +3698,8 @@ mod tests {
             let tab = self.bar_tab(label);
             self.frame(vec![Event::PointerMoved(tab)]);
             let bar = self.bar();
-            let crosses = self.crosses.iter().filter(|c| bar.contains(**c) && c.x > tab.x);
-            let cross = *crosses.min_by(|a, b| a.x.total_cmp(&b.x)).expect("a × shows");
+            let crosses = self.find_icons(Icon::Close).into_iter().filter(|c| bar.contains(*c) && c.x > tab.x);
+            let cross = crosses.min_by(|a, b| a.x.total_cmp(&b.x)).expect("a × shows");
             self.frame(vec![Event::PointerMoved(cross)]);
             cross
         }
@@ -3782,7 +3848,7 @@ mod tests {
             h.frame(vec![]);
             let opened = h.app.model.active_term().unwrap();
             assert!(opened > 6, "at {room}");
-            hit |= h.crosses.iter().any(|cross| cross.distance(plus) < 8.0);
+            hit |= h.find_icons(Icon::Close).iter().any(|cross| cross.distance(plus) < 8.0);
             h.click_again(plus);
             assert!(h.app.sessions.contains_key(&opened), "at {room}");
             for id in h.ids().concat().into_iter().filter(|&id| id > 6) {
@@ -3979,7 +4045,7 @@ mod tests {
         }
 
         fn open_directory_button(&self) -> Pos2 {
-            self.texts.iter().find(|(text, _)| text == "📂").unwrap().1.center()
+            self.find_icons(Icon::FolderOpen)[0]
         }
 
         /// Middle of this text in the menu, which is drawn last.
