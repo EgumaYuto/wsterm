@@ -20,7 +20,7 @@ open_file = "cannot open {path}"
 directory = "Directory not found: {path}"
 
 [sidebar]
-tabs = "Tabs"
+sections = "Sections"
 agents = "Agents ({count})"
 close_tab = "Close the tab"
 new_terminal = "New terminal (⌘T)"

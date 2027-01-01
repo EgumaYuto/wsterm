@@ -2,7 +2,8 @@
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
-    self, Color32, DragAndDrop, Key, Painter, PointerButton, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2,
+    self, Color32, DragAndDrop, Key, Painter, PointerButton, Pos2, Rect, RichText, Sense, Shape, Stroke, TextStyle,
+    TextWrapMode, Ui, WidgetText, pos2, vec2,
 };
 
 use super::directory_menu;
@@ -90,9 +91,11 @@ impl<'a> Sidebar<'a> {
             self.dragged = None;
         }
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(t!("sidebar.tabs")).color(self.colors.muted).small());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let heading = RichText::new(t!("sidebar.sections")).color(self.colors.muted).small();
+        let heading = WidgetText::from(heading).into_galley(ui, Some(TextWrapMode::Extend), 0.0, TextStyle::Small);
+        let fits = ui.horizontal(|ui| {
+            let buttons = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(buttons, |ui| {
                 if ui.small_button("+").on_hover_text(t!("sidebar.new_terminal")).clicked() {
                     self.commands.push(Command::Open(Destination::In(None)));
                 }
@@ -106,8 +109,18 @@ impl<'a> Sidebar<'a> {
                 if button.on_hover_text(t!("sidebar.new_section")).clicked() {
                     self.commands.push(Command::NewSection(None));
                 }
-            });
+                let fits = heading.size().x <= ui.available_width();
+                if fits {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.label(heading.clone()));
+                }
+                fits
+            })
+            .inner
         });
+        // In a narrow sidebar, the heading goes below the buttons instead of under them.
+        if !fits.inner {
+            ui.label(heading);
+        }
         ui.add_space(4.0);
 
         // Collapsing a section at the end of a long list would scroll the list, and move the section away from
