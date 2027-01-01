@@ -2,7 +2,7 @@ name: Review
 
 # Claude reviews pull requests, and a pull request without problems is approved.
 # A person must approve changes to .github or to instructions for Claude, which could change this review,
-# and changes that set a new version along with anything but the version, since releases contain nothing else.
+# and changes of the version together with anything else, since a release changes only the version.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -84,9 +84,14 @@ jobs:
           summary=$(jq -er '.summary | strings' <<< "$RESULT")
           # Decided here and not by Claude: what a person must approve.
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | {filename, previous_filename, patch}')
-          person=$(jq -rs 'if any(.[]; [.filename, .previous_filename // ""] | any(startswith(".github/"))) then "it changes .github"
+          person=$(jq -rs '
+            def changes: (.patch // "") | split("\n") | map(select(test("^[+-]")));
+            # The same single version line changes in both files, and nothing else.
+            def only_version: (map(.filename) | sort) == ["Cargo.lock", "Cargo.toml"]
+              and (map(changes) | .[0] == .[1] and (.[0] | length == 2 and all(test("^[+-]version = \"[0-9.]+\"$"))));
+            if any(.[]; [.filename, .previous_filename // ""] | any(startswith(".github/"))) then "it changes .github"
             elif any(.[]; [.filename, .previous_filename // ""] | any(test("(^|/)(\\.claude/|\\.mcp\\.json$|(CLAUDE|CLAUDE\\.local|AGENTS)\\.md$)"; "i"))) then "it changes instructions for Claude"
-            elif any(.[]; .filename == "Cargo.toml" and ((.patch // "+version =") | test("(^|\n)[+-]\\s*version\\s*="))) and any(.[]; .filename | IN("Cargo.toml", "Cargo.lock") | not) then "it changes the version together with other files"
+            elif any(.[]; .filename == "Cargo.toml" and ((.patch // "+version =") | test("(^|\n)[+-]\\s*version\\s*="))) and (only_version | not) then "it changes the version together with something else"
             else "" end' <<< "$files")
           if [ "$problems" -eq 0 ] && [ -z "$person" ]; then
             # Approve only the commit that was reviewed.
