@@ -28,7 +28,7 @@ pub enum Destination {
 /// because an earlier command of the same frame can change it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    /// Opens a terminal in a new tab, in the directory of the active pane.
+    /// Opens a terminal in a new tab, in the directory from the settings.
     Open(Destination),
     /// Shows the last chosen directories to open one in a new tab, or the dialog if there are none.
     OpenDirectory(Destination),

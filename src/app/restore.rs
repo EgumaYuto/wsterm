@@ -170,8 +170,8 @@ impl App {
     }
 }
 
-/// Where the first tab opens when there is nothing to restore: `~/.cabostty/ws`, created if missing.
-pub fn first_dir(home: &Path) -> PathBuf {
+/// Where tabs open when no directory was chosen: `~/.cabostty/ws`, created if missing.
+pub fn workspace_dir(home: &Path) -> PathBuf {
     let dir = home.join(".cabostty/ws");
     if std::fs::create_dir_all(&dir).is_ok() { dir } else { home.to_owned() }
 }

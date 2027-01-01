@@ -33,6 +33,28 @@ pub struct Style {
 #[serde(default, deny_unknown_fields)]
 pub struct General {
     pub language: Language,
+    pub new_tab_directory: NewTabDirectory,
+}
+
+/// Where new tabs open unless the user chooses a directory.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NewTabDirectory {
+    /// `~/.cabostty/ws`
+    #[default]
+    Workspace,
+    /// That of the active pane.
+    Current,
+}
+
+impl NewTabDirectory {
+    /// Value in the configuration file.
+    fn code(self) -> &'static str {
+        match self {
+            Self::Workspace => "workspace",
+            Self::Current => "current",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -222,6 +244,7 @@ fn edit(text: &str, style: &Style) -> Result<String, String> {
         let c = &s.colors;
         [
             ("general", "language", Value::from(s.general.language.code())),
+            ("general", "new_tab_directory", Value::from(s.general.new_tab_directory.code())),
             ("update", "auto", Value::from(s.update.auto)),
             ("claude", "resume", Value::from(s.claude.resume)),
             ("claude", "notify", Value::from(s.claude.notify)),
@@ -277,7 +300,7 @@ mod tests {
         let all: Vec<_> = TEMPLATE.lines().map(|l| if is_setting(l) { &l[1..] } else { l }).collect();
         assert_eq!(parse(&all.join("\n")).unwrap(), Style::default());
         let count = |t: &toml::Table| t.values().map(|v| v.as_table().unwrap().len()).sum::<usize>();
-        assert_eq!(count(&all.join("\n").parse().unwrap()), 18);
+        assert_eq!(count(&all.join("\n").parse().unwrap()), 19);
     }
 
     #[test]
@@ -289,6 +312,7 @@ mod tests {
         style.colors.ansi[1] = Color32::RED;
         style.update.auto = false;
         style.general.language = Language::Ja;
+        style.general.new_tab_directory = NewTabDirectory::Current;
         style.claude.resume = false;
         style.claude.notify = false;
         let text = edit(TEMPLATE, &style).unwrap();
@@ -314,6 +338,7 @@ mod tests {
     #[test]
     fn rejects_mistakes() {
         for bad in [
+            "[general]\nnew_tab_directory = \"elsewhere\"",
             "[font]\nsize = 0",
             "[font]\nsize = nan",
             "[font]\nsiez = 12",

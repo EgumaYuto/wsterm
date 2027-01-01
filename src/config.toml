@@ -4,6 +4,8 @@
 [general]
 # Language of the app: "en" or "ja" (Japanese).
 #language = "en"
+# Where new tabs open: "workspace" (~/.cabostty/ws) or "current" (the directory of the current terminal).
+#new_tab_directory = "workspace"
 
 [update]
 # Download new versions in the background and install them when cabostty quits.
