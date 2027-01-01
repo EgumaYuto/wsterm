@@ -16,7 +16,7 @@ cabostty updates itself only when it runs from `cabostty.app` in a folder it can
 
 The window has a sidebar on the left and a terminal on the right.
 
-- A **tab** is a group of terminals, usually for one repository or task. The sidebar lists them under "Tabs", and the title bar shows the name of the current one. When there are others next to it, they also show in a [row above the terminal](#the-row-of-tabs).
+- A **tab** is a group of terminals, usually for one repository or task. The sidebar lists them under "Sections", and the title bar shows the name of the current one. When there are others next to it, they also show in a [row above the terminal](#the-row-of-tabs).
 - A **section** is a named group of tabs and other sections, like a directory. Sections are optional.
 - A **pane** is one shell. A tab starts with one pane. When it has two or more, they are shown side by side, with a line above the active one, and the sidebar lists them below the tab.
 - An **agent** is a pane where Claude Code is running. The sidebar shows it below its tab, and lists all of them under "Agents", until Claude Code exits.

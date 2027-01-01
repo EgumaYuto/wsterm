@@ -2883,7 +2883,7 @@ mod tests {
         (0..3).for_each(|_| h.frame(vec![]));
         let update = t!("update.ready", version = "9.9.9");
         // The name is in the title bar, the row of tabs and the sidebar.
-        let main = [MIXED, t!("sidebar.tabs"), &update, "An error"];
+        let main = [MIXED, t!("sidebar.sections"), &update, "An error"];
         let settings = [t!("settings.title"), t!("settings.appearance"), t!("settings.size"), t!("settings.reset")];
         let sizes = |h: &Harness, texts: &[&str]| texts.iter().map(|text| h.text_sizes(text)).collect::<Vec<_>>();
         let (main_menlo, settings_menlo) = (sizes(&h, &main), sizes(&h, &settings));
@@ -2904,6 +2904,27 @@ mod tests {
         assert!(h.app.config.error.is_some());
         // The error about the font moves things, but changes no size.
         assert_eq!((sizes(&h, &main), sizes(&h, &settings)), (main_menlo, settings_menlo));
+    }
+
+    #[test]
+    fn the_heading_and_the_buttons_of_the_sidebar_do_not_overlap() {
+        let mut h = Harness::new("heading");
+        let heading = t!("sidebar.sections");
+        for family in ["Menlo", "Courier New", "Monaco", "Andale Mono", "PT Mono", "Arial Narrow"] {
+            for (width, beside) in [(100.0, false), (220.0, true)] {
+                h.home.configure(&format!("[font]\nfamily = \"{family}\"\n[layout]\nsidebar_width = {width}"));
+                h.poll();
+                (0..2).for_each(|_| h.frame(vec![]));
+                assert_eq!(h.app.config.error, None);
+                let text = h.texts.iter().find(|(text, _)| text == heading).unwrap().1;
+                let row = Rect::from_min_max(pos2(0.0, 28.0), pos2(width, 60.0));
+                let buttons: Vec<_> = h.fills.iter().filter(|r| row.contains_rect(**r)).collect();
+                assert_eq!(buttons.len(), 3, "{family} {width}: {:?}", h.fills);
+                assert!(row.x_range().contains(text.left()) && row.x_range().contains(text.right()));
+                assert!(!buttons.iter().any(|b| b.intersects(text)), "{family} {width}: {text:?}, {buttons:?}");
+                assert_eq!(buttons.iter().all(|b| b.y_range().contains(text.center().y)), beside, "{family} {width}");
+            }
+        }
     }
 
     #[test]

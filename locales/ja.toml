@@ -20,7 +20,7 @@ open_file = "{path} を開けません"
 directory = "ディレクトリが見つかりません: {path}"
 
 [sidebar]
-tabs = "タブ"
+sections = "セクション"
 agents = "Agents ({count})"
 close_tab = "タブを閉じる"
 new_terminal = "新規ターミナル (⌘T)"
