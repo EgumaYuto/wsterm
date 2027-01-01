@@ -2475,7 +2475,7 @@ mod tests {
             let ways: [(&str, Open); 4] = [
                 ("the shortcut", |h| h.press(CMD, Key::T)),
                 ("the sidebar", |h| {
-                    let plus = h.row("+");
+                    let plus = h.top_button(Icon::Plus);
                     h.click(plus);
                 }),
                 ("the section", |h| h.click_section_button("work", 1)),
