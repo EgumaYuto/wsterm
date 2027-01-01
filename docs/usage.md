@@ -234,7 +234,7 @@ Press ⌘, to open the settings in their own window. Changes show in the termina
 
 The settings have three pages:
 
-- **Appearance**: font, font size, line height, padding, sidebar width and background transparency (0% is opaque; the file stores it as `background_opacity`). The font applies to the terminal and to the rest of the main window, such as the sidebar and the title bar. The font size and line height apply only to the terminal. The settings window always keeps its own font. The font list shows the monospaced fonts installed on your Mac.
+- **Appearance**: font, font size, line height, padding, sidebar width and background transparency (0% is opaque; the file stores it as `background_opacity`). The font applies to the terminal and to the rest of the main window, such as the sidebar, the title bar and the row of tabs. The font size and line height apply only to the terminal. The settings window always keeps its own font. The font list shows the monospaced fonts installed on your Mac.
 - **Colors**: pick one of the themes, or open **Customize colors** to set each color, including the 16 ANSI colors. The themes are [Catppuccin Mocha](https://catppuccin.com/) (the default), Tokyo Night, Dracula, Nord, Gruvbox Dark, One Dark, Solarized Dark, Solarized Light and Catppuccin Latte.
 - **General**: the language (English or Japanese), whether to resume Claude Code sessions, the current version and the switch for automatic updates.
 

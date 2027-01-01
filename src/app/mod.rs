@@ -2722,6 +2722,8 @@ mod tests {
     #[test]
     fn all_of_the_main_window_uses_the_font_and_the_settings_do_not() {
         let mut h = Harness::new("font-parts");
+        // The row of tabs shows with two tabs.
+        h.press(CMD, Key::T);
         h.rename(MIXED);
         h.update_ready(Path::new("/nonexistent/cabostty.app"));
         h.app.error = Some("An error".into());
@@ -2729,12 +2731,12 @@ mod tests {
         // The first frames only measure the window.
         (0..3).for_each(|_| h.frame(vec![]));
         let update = t!("update.ready", version = "9.9.9");
-        // The name is in the title bar and in the sidebar.
+        // The name is in the title bar, the row of tabs and the sidebar.
         let main = [MIXED, t!("sidebar.tabs"), &update, "An error"];
         let settings = [t!("settings.title"), t!("settings.appearance"), t!("settings.size"), t!("settings.reset")];
         let sizes = |h: &Harness, texts: &[&str]| texts.iter().map(|text| h.text_sizes(text)).collect::<Vec<_>>();
         let (main_menlo, settings_menlo) = (sizes(&h, &main), sizes(&h, &settings));
-        assert_eq!(main_menlo.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1, 1, 1], "{:?}", h.texts);
+        assert_eq!(main_menlo.iter().map(Vec::len).collect::<Vec<_>>(), [3, 1, 1, 1], "{:?}", h.texts);
         assert!(settings_menlo.iter().all(|sizes| sizes.len() == 1), "{:?}", h.texts);
 
         // No other font is as narrow, so every text changes.
@@ -2745,6 +2747,7 @@ mod tests {
             assert!(now.iter().zip(menlo).all(|(now, menlo)| now.x < menlo.x), "{text}: {now:?}, {menlo:?}");
         }
         assert_eq!(sizes(&h, &settings), settings_menlo);
+        assert!(!h.cut_off.iter().any(|text| main.contains(&text.as_str())), "{:?}", h.cut_off);
 
         h.set_font("No Such Font");
         assert!(h.app.config.error.is_some());
@@ -2755,15 +2758,17 @@ mod tests {
     #[test]
     fn zooming_changes_only_the_terminal() {
         let mut h = Harness::new("font-zoom");
+        h.press(CMD, Key::T);
         h.rename(MIXED);
+        let id = h.app.model.active_term().unwrap();
         h.frame(vec![]);
-        let (sizes, cell) = (h.text_sizes(MIXED), h.size(1));
-        assert_eq!(sizes.len(), 2);
+        let (sizes, cell) = (h.text_sizes(MIXED), h.size(id));
+        assert_eq!(sizes.len(), 3);
         for (key, larger) in [(Key::Plus, true), (Key::Minus, false)] {
             (0..6).for_each(|_| h.press(CMD, key));
             h.frame(vec![]);
             if larger {
-                assert!(h.size(1).cell_h > cell.cell_h);
+                assert!(h.size(id).cell_h > cell.cell_h);
             }
             assert_eq!(h.text_sizes(MIXED), sizes);
         }

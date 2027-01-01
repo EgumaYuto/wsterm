@@ -63,7 +63,7 @@ const CLIPS: [(&str, View, Script); 11] = [
     ("collapse", View::Window(vec2(600.0, 300.0)), collapse),
     ("move-tabs", View::Window(vec2(600.0, 300.0)), move_tabs),
     ("move-panes", View::Window(vec2(600.0, 300.0)), move_panes),
-    ("agents", View::Window(vec2(600.0, 376.0)), agents),
+    ("agents", View::Window(vec2(600.0, 392.0)), agents),
     ("other-agents", View::Window(vec2(600.0, 300.0)), other_agents),
     ("select", View::Terminal(vec2(560.0, 260.0)), select),
     ("link", View::Terminal(vec2(560.0, 300.0)), link),
