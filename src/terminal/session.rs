@@ -1,6 +1,7 @@
 //! A single shell (PTY and terminal emulator).
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::fs::File;
@@ -10,7 +11,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, State};
@@ -23,6 +24,9 @@ use crate::model::TermId;
 
 /// `_IOC(IOC_OUT, 't', 83, 128)` in <sys/ttycom.h>. The libc crate does not have it.
 const TIOCPTYGNAME: libc::c_ulong = 0x4080_7453;
+
+/// How long a command waits for the shell. After that it is typed anyway, and can show twice.
+const SHELL_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct Proxy {
@@ -87,6 +91,15 @@ pub struct Session {
     pty_fd: RawFd,
     /// The process started in the terminal, which leads a process group.
     pid: i32,
+    /// Set while a command waits for the shell.
+    held: RefCell<Option<Held>>,
+}
+
+/// Input to type once the shell is ready.
+struct Held {
+    /// The command, followed by what the user typed since.
+    input: Vec<u8>,
+    since: Instant,
 }
 
 /// Device number of the terminal that programs see on the other side of `master`.
@@ -130,10 +143,60 @@ impl Session {
         let sender = event_loop.channel();
         let _ = proxy.pty.set(sender.clone());
         let reader = Some(event_loop.spawn());
-        Ok(Self { term, size, tty: tty_of(&master), pty: sender, master, reader, pty_fd, pid })
+        Ok(Self {
+            term,
+            size,
+            tty: tty_of(&master),
+            pty: sender,
+            master,
+            reader,
+            pty_fd,
+            pid,
+            held: RefCell::default(),
+        })
     }
 
+    /// Types a command into a shell that is still starting, once it is ready. `type_held` does that.
+    pub fn run(&self, command: &str) {
+        let input = format!("{command}\r").into_bytes();
+        *self.held.borrow_mut() = Some(Held { input, since: Instant::now() });
+    }
+
+    /// Types the waiting command and what the user typed after it, if the shell is ready or takes too long.
+    /// Returns whether it still waits.
+    pub fn type_held(&self) -> bool {
+        let mut held = self.held.borrow_mut();
+        if held.as_ref().is_some_and(|h| !self.reads_keys() && h.since.elapsed() < SHELL_TIMEOUT) {
+            return true;
+        }
+        if let Some(held) = held.take() {
+            self.reply(held.input);
+        }
+        false
+    }
+
+    /// Whether a program reads single keys and shows them itself, as shells do at their prompt.
+    /// Before that, the terminal shows all input at once, and the shell shows it again at the prompt.
+    fn reads_keys(&self) -> bool {
+        // SAFETY: master is a valid fd owned by self, termios is plain data and is read only on success.
+        unsafe {
+            let mut termios: libc::termios = std::mem::zeroed();
+            libc::tcgetattr(self.master.as_raw_fd(), &mut termios) == 0
+                && termios.c_lflag & (libc::ICANON | libc::ECHO) == 0
+        }
+    }
+
+    /// Sends input of the user. It waits behind a command that waits.
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
+        let bytes = bytes.into();
+        match &mut *self.held.borrow_mut() {
+            Some(held) => held.input.extend_from_slice(&bytes),
+            None => self.reply(bytes),
+        }
+    }
+
+    /// Sends the answer to a query of a program, which may need it before the shell gets ready.
+    pub fn reply(&self, bytes: impl Into<Cow<'static, [u8]>>) {
         let bytes = bytes.into();
         if !bytes.is_empty() {
             let _ = self.pty.send(Msg::Input(bytes));
@@ -199,7 +262,6 @@ mod tests {
     use super::*;
     use crate::process;
     use std::os::unix::fs::PermissionsExt;
-    use std::time::Instant;
 
     fn wait(what: &str, mut ok: impl FnMut() -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
@@ -273,6 +335,75 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// What the terminal shows, without spaces at the end of the lines.
+    fn screen(s: &Session) -> String {
+        let term = s.term.lock();
+        let cells: Vec<char> = term.renderable_content().display_iter.map(|cell| cell.c).collect();
+        let lines = cells.chunks(SIZE.cols).map(|line| line.iter().collect::<String>().trim_end().to_owned());
+        lines.collect::<Vec<_>>().join("\n")
+    }
+
+    /// Runs a command while the shell starts and types another one meanwhile. Returns what the terminal shows.
+    fn run_at_start(dir: &Dir, shell: &str) -> String {
+        let s = dir.open(&dir.script("shell", shell));
+        s.run("echo command-$((40+2))");
+        s.write(&b"echo ty"[..]);
+        s.write(&b"ped-$((40+3))\r"[..]);
+        wait("both commands ran", || {
+            s.type_held();
+            screen(&s).contains("\ntyped-43")
+        });
+        screen(&s)
+    }
+
+    /// The shells that come with macOS, with a configuration that takes `delay` seconds.
+    fn shells(dir: &Dir, delay: &str) -> [String; 2] {
+        let home = dir.0.display();
+        for file in [".zshrc", ".bashrc"] {
+            std::fs::write(dir.0.join(file), format!("sleep {delay}\nPS1='> '\n")).unwrap();
+        }
+        [
+            format!("HOME='{home}' ZDOTDIR='{home}' exec /bin/zsh -d"),
+            format!("HOME='{home}' exec /bin/bash --rcfile '{home}/.bashrc'"),
+        ]
+    }
+
+    #[test]
+    fn a_command_shows_once_and_before_what_is_typed_meanwhile() {
+        let dir = Dir::new("once");
+        for delay in ["0", "1.5"] {
+            for shell in shells(&dir, delay) {
+                let screen = run_at_start(&dir, &shell);
+                let end = screen.trim_end();
+                assert_eq!(end.matches("echo command").count(), 1, "{shell}, {delay} s:\n{end}");
+                let at = |text| end.find(text).unwrap_or_else(|| panic!("no {text} with {shell}:\n{end}"));
+                assert!(at("> echo command-$((40+2))\ncommand-42\n") < at("echo typed-$((40+3))"), "{end}");
+            }
+        }
+    }
+
+    /// Such as a shell without a line editor.
+    #[test]
+    fn a_command_runs_even_if_the_shell_never_gets_ready() {
+        let dir = Dir::new("never");
+        let start = Instant::now();
+        let screen = run_at_start(&dir, "while read -r line; do eval \"$line\"; done");
+        assert!(start.elapsed() >= SHELL_TIMEOUT);
+        assert!(screen.contains("\ncommand-42\n"), "{screen}");
+    }
+
+    /// A program may wait for the answer before the shell gets ready.
+    #[test]
+    fn answers_to_programs_do_not_wait() {
+        let dir = Dir::new("answer");
+        let s = dir.open(&dir.script("shell", "read -r answer; echo \"got $answer\"; exec /bin/zsh -f"));
+        s.run("echo command-$((40+2))");
+        s.reply(&b"answer\r"[..]);
+        wait("the answer", || screen(&s).contains("got answer"));
+        assert!(s.held.borrow().is_some());
+        wait("the command", || !s.type_held() && screen(&s).contains("\ncommand-42"));
     }
 
     /// Whether a process is left in a process group.

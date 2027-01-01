@@ -34,6 +34,8 @@ use crate::ui::title_bar::{title_bar, update_button};
 use crate::update::Updater;
 
 const POLL: Duration = Duration::from_millis(700);
+/// How often to check whether a shell is ready for the command that waits for it.
+const SHELL_POLL: Duration = Duration::from_millis(20);
 
 /// Files and directories outside the app that it uses. Tests use their own.
 struct Paths {
@@ -272,12 +274,12 @@ impl App {
                 TermEvent::ColorRequest(index, format) => {
                     if let Some(s) = self.sessions.get(&id) {
                         let c = colors::indexed(index, s.term.lock().colors(), &self.config.style.colors);
-                        s.write(format(Rgb { r: c.r(), g: c.g(), b: c.b() }).into_bytes());
+                        s.reply(format(Rgb { r: c.r(), g: c.g(), b: c.b() }).into_bytes());
                     }
                 }
                 TermEvent::TextAreaSizeRequest(format) => {
                     if let Some(s) = self.sessions.get(&id) {
-                        s.write(format(s.size.into()).into_bytes());
+                        s.reply(format(s.size.into()).into_bytes());
                     }
                 }
                 TermEvent::Exit | TermEvent::ChildExit(_) => self.close(id),
@@ -423,6 +425,10 @@ impl App {
             self.save();
         }
         ctx.request_repaint_after(POLL);
+        // Counts to reach all of them, also those in tabs that do not show.
+        if self.sessions.values().filter(|s| s.type_held()).count() > 0 {
+            ctx.request_repaint_after(SHELL_POLL);
+        }
         if self.rename.is_none() {
             for command in command::shortcuts(ctx) {
                 self.run(ctx, command);
@@ -1241,6 +1247,7 @@ mod tests {
 
         h.wait("claude attach started", |app| app.model.active_pane().unwrap().agent);
         h.wait("it got the ID", |app| screen(app).contains("attached-ed5aef47-42"));
+        assert_eq!(screen(&h.app).matches("claude attach").count(), 1, "{}", screen(&h.app));
         h.frame(vec![]);
         assert_eq!(h.others(), [""; 0], "shown only as an agent of ours");
         let pane = h.app.model.active_pane().unwrap();
@@ -1264,6 +1271,36 @@ mod tests {
         h.poll();
         assert_eq!(h.others(), ["Review"]);
         assert!(session.0.try_wait().unwrap().is_none(), "it still runs");
+    }
+
+    #[test]
+    fn resuming_types_the_command_once_in_every_tab() {
+        let home = Home::new("resume");
+        // The shells find this one first, so the real one never starts.
+        let claude = home.0.join("bin/claude");
+        std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        std::fs::write(&claude, "#!/bin/sh\necho resumed-$2\nsleep 600\n").unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(home.0.join(".config/cabostty/config.toml"), "[claude]\nresume = true\n").unwrap();
+        let project = home.0.join(".claude/projects/project");
+        std::fs::create_dir_all(&project).unwrap();
+        let ids = ["ed5aef47-9f7a-41b7-b774-429fb6d361e3", "ed5aef47-9f7a-41b7-b774-429fb6d361e4"];
+        let tabs = ids.map(|id| {
+            std::fs::write(project.join(format!("{id}.jsonl")), "").unwrap();
+            format!(r#"{{"tabs":[{{"cwd":"{}","session":"{id}"}}]}}"#, home.0.display())
+        });
+        let state = Store::dir_in(&home.0);
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("state.json"), format!(r#"{{"workspaces":[{}]}}"#, tabs.join(","))).unwrap();
+
+        let mut h = Harness::start(home);
+        assert_eq!(h.ids(), [[1], [2]]);
+        for (i, id) in ids.iter().enumerate() {
+            let term = i as TermId + 1;
+            h.wait("it resumed", |app| text_in(&app.sessions[&term]).contains(&format!("resumed-{id}")));
+            let text = text_in(&h.app.sessions[&term]);
+            assert_eq!(text.matches("claude --resume").count(), 1, "{text}");
+        }
     }
 
     #[test]

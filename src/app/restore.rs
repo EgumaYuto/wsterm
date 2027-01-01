@@ -121,7 +121,7 @@ impl App {
         let command = self.paths.claude.as_deref().zip(session.as_deref());
         let Some(command) = command.and_then(|(dir, id)| process::resume_command_in(dir, id)) else { return };
         if let (Some(pane), Some(s)) = (self.model.pane_mut(id), self.sessions.get(&id)) {
-            s.write(format!("{command}\r").into_bytes());
+            s.run(&command);
             pane.session = session;
             pane.resuming = Some(Instant::now());
         }
@@ -141,7 +141,7 @@ impl App {
         let (cwd, _) = remaining_dir(agent.cwd.clone());
         let Some(id) = self.open_tab(ctx, cwd, Destination::In(None)) else { return };
         if let (Some(pane), Some(s)) = (self.model.pane_mut(id), self.sessions.get(&id)) {
-            s.write(format!("{command}\r").into_bytes());
+            s.run(&command);
             pane.attached = Some(attached);
             pane.resuming = Some(Instant::now());
         }
