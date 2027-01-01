@@ -10,6 +10,9 @@ pub type SectionId = u64;
 /// How long a restored pane waits for Claude Code to start.
 const RESUME_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How many of the last chosen directories are kept.
+const RECENT_DIRS: usize = 5;
+
 /// What Claude Code is doing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Status {
@@ -161,6 +164,8 @@ pub struct Model {
     pub others: Vec<OtherAgent>,
     /// The user hid the list of all agents.
     pub agents_collapsed: bool,
+    /// Directories the user chose for new tabs, newest first. See `remember_dir`.
+    pub recent_dirs: Vec<PathBuf>,
     next_tab: TabId,
     next_section: SectionId,
 }
@@ -171,6 +176,13 @@ fn clean(name: &str) -> Option<String> {
 }
 
 impl Model {
+    /// Puts a chosen directory at the top of the list, which holds each only once.
+    pub fn remember_dir(&mut self, dir: PathBuf) {
+        self.recent_dirs.retain(|d| *d != dir);
+        self.recent_dirs.insert(0, dir);
+        self.recent_dirs.truncate(RECENT_DIRS);
+    }
+
     /// New terminal: creates a tab at the end of the section, or outside any, and puts the terminal in it.
     pub fn open_in_new_tab(&mut self, id: TermId, auto_name: &str, section: Option<SectionId>) {
         self.add_tab(Pane::new(id), auto_name, section);
@@ -857,6 +869,15 @@ mod tests {
         m.nest_section(b, c);
         m.nest_section(c, a);
         assert_eq!(tree(&m), ["c", " b", "  a"]);
+    }
+
+    #[test]
+    fn the_last_chosen_directories_come_first() {
+        let mut m = Model::default();
+        for dir in ["/a", "/b", "/c", "/a", "/d", "/e", "/f", "/f/"] {
+            m.remember_dir(dir.into());
+        }
+        assert_eq!(m.recent_dirs, ["/f", "/e", "/d", "/a", "/c"].map(PathBuf::from));
     }
 
     #[test]

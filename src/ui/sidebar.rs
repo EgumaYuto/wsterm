@@ -5,6 +5,7 @@ use eframe::egui::{
     self, Color32, DragAndDrop, Key, Painter, PointerButton, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2,
 };
 
+use super::directory_menu;
 use crate::app::command::{Command, Destination, Target};
 use crate::i18n::t;
 use crate::model::{Item, Model, OtherAgent, Pane, Place, Section, Status, Tab};
@@ -95,7 +96,9 @@ impl<'a> Sidebar<'a> {
                 if ui.small_button("+").on_hover_text(t!("sidebar.new_terminal")).clicked() {
                     self.commands.push(Command::Open(Destination::In(None)));
                 }
-                if ui.small_button("📂").on_hover_text(t!("sidebar.open_directory")).clicked() {
+                let button = ui.small_button("📂");
+                directory_menu::set_button(ui.ctx(), button.rect);
+                if button.on_hover_text(t!("sidebar.open_directory")).clicked() {
                     self.commands.push(Command::OpenDirectory(Destination::In(None)));
                 }
                 let button = ui.add(egui::Button::new("").small().min_size(vec2(20.0, 0.0)));

@@ -17,6 +17,7 @@ ansi = "ansi needs 16 colors, not {count}"
 range = "{name} must be between {min} and {max}: {value}"
 no_home = "HOME is not set"
 open_file = "cannot open {path}"
+directory = "Directory not found: {path}"
 
 [sidebar]
 tabs = "Tabs"
@@ -34,6 +35,10 @@ rename_agent = "Double-click to rename (⇧⌘R)"
 choose_directory = "Open Directory"
 attach = "Click to open in a new tab"
 open_elsewhere = "This session is open in another terminal, so cabostty cannot show it"
+
+[directories]
+another = "Choose another directory…"
+clear = "Clear the list"
 
 [notice]
 close_running = "Claude Code is running. Press ⌘W again to close it."

@@ -17,6 +17,7 @@ ansi = "ansi は 16 色必要です ({count} 色)"
 range = "{name} は {min} から {max} の間にしてください: {value}"
 no_home = "HOME が設定されていません"
 open_file = "{path} を開けません"
+directory = "ディレクトリが見つかりません: {path}"
 
 [sidebar]
 tabs = "タブ"
@@ -34,6 +35,10 @@ rename_agent = "ダブルクリックで名前を変更 (⇧⌘R)"
 choose_directory = "ディレクトリを開く"
 attach = "クリックで新しいタブに開く"
 open_elsewhere = "別のターミナルで開いているため、cabostty では表示できません"
+
+[directories]
+another = "別のディレクトリを選ぶ…"
+clear = "一覧を消去"
 
 [notice]
 close_running = "Claude Code が実行中です。閉じるにはもう一度 ⌘W を押してください。"
