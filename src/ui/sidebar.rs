@@ -145,6 +145,7 @@ impl<'a> Sidebar<'a> {
             self.drag(ui, view, &rows);
         });
         ui.data_mut(|d| d.insert_temp(height_id, list.content_size.y));
+        ignore_moved_clicks(ui, egui::Id::unique("sidebar clicks"), self.model, &mut self.commands);
         self.commands
     }
 
@@ -481,8 +482,6 @@ impl<'a> Sidebar<'a> {
     }
 
     /// Shows × at the right end of a row under the pointer, and returns true when it is clicked.
-    /// Right after a section was deleted, clicks do nothing: another row has moved under the pointer,
-    /// and the second click of a double click must not close it.
     fn close_button(&self, ui: &mut Ui, row: egui::Rect, target: Target) -> bool {
         let armed = self.close_armed == Some(target);
         if !armed && (self.dragged.is_some() || !ui.rect_contains_pointer(row)) {
@@ -492,18 +491,7 @@ impl<'a> Sidebar<'a> {
         paint_cross(ui.painter(), response.rect.center(), armed, response.hovered(), self.colors);
         let is_section = matches!(target, Target::Section(_));
         let text = if is_section { t!("sidebar.delete_section") } else { t!("sidebar.close_tab") };
-        if !response.on_hover_text(text).clicked() {
-            return false;
-        }
-        let deleted_id = egui::Id::unique("section deleted");
-        let (now, delay) = (ui.input(|i| i.time), ui.options(|o| o.input_options.max_double_click_delay));
-        if ui.data(|d| d.get_temp::<f64>(deleted_id)).is_some_and(|at| now - at < delay) {
-            return false;
-        }
-        if is_section {
-            ui.data_mut(|d| d.insert_temp(deleted_id, now));
-        }
-        true
+        response.on_hover_text(text).clicked()
     }
 
     /// The background of a button over a row. `slot` counts from the right end.
@@ -533,6 +521,38 @@ pub(super) fn paint_cross(painter: &Painter, center: Pos2, armed: bool, hovered:
     let stroke = Stroke::new(1.3, color);
     painter.line_segment([cross.left_top(), cross.right_bottom()], stroke);
     painter.line_segment([cross.right_top(), cross.left_bottom()], stroke);
+}
+
+/// Drops the commands of a click if it is a later click of a double or triple click, and the first one was on
+/// something else: closing a tab or section moves others under the pointer. Call it in every frame, with an `id`
+/// for each list.
+pub(super) fn ignore_moved_clicks(ui: &Ui, id: egui::Id, model: &Model, commands: &mut Vec<Command>) {
+    let button = PointerButton::Primary;
+    let (clicked, again) = ui.input(|i| {
+        let pointer = &i.pointer;
+        (pointer.button_clicked(button), pointer.button_double_clicked(button) || pointer.button_triple_clicked(button))
+    });
+    if !clicked {
+        return;
+    }
+    let close = commands.iter().find_map(|command| match command {
+        Command::CloseTab(id) => Some(Target::Tab(*id)),
+        Command::DeleteSection(id) => Some(Target::Section(*id)),
+        _ => None,
+    });
+    // What the × of the last click belongs to, if that click hit one.
+    let last = ui.data(|d| d.get_temp::<Option<Target>>(id)).flatten();
+    let gone = match last {
+        Some(Target::Tab(id)) => model.tab(id).is_none(),
+        Some(Target::Section(id)) => model.section(id).is_none(),
+        Some(Target::Pane(_)) | None => false,
+    };
+    if again && (gone || (close.is_some() && close != last)) {
+        // A name is complete when its field loses the focus, whatever was clicked.
+        commands.retain(|command| matches!(command, Command::SetName(..)));
+    } else {
+        ui.data_mut(|d| d.insert_temp(id, close));
+    }
 }
 
 /// Dot color and text for what an agent is doing.
