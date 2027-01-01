@@ -1,7 +1,8 @@
 name: Review
 
 # Claude reviews pull requests, and a pull request without problems is approved.
-# A person must approve releases, and changes to .github or to instructions for Claude, which could change this review.
+# A person must approve changes to .github or to instructions for Claude, which could change this review,
+# and changes that set a new version along with anything but the version, since releases contain nothing else.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -85,7 +86,7 @@ jobs:
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | {filename, previous_filename, patch}')
           person=$(jq -rs 'if any(.[]; [.filename, .previous_filename // ""] | any(startswith(".github/"))) then "it changes .github"
             elif any(.[]; [.filename, .previous_filename // ""] | any(test("(^|/)(\\.claude/|\\.mcp\\.json$|(CLAUDE|CLAUDE\\.local|AGENTS)\\.md$)"; "i"))) then "it changes instructions for Claude"
-            elif any(.[]; .filename == "Cargo.toml" and ((.patch // "+version =") | test("(^|\n)[+-]\\s*version\\s*="))) then "it changes the version, and merging it approves the release"
+            elif any(.[]; .filename == "Cargo.toml" and ((.patch // "+version =") | test("(^|\n)[+-]\\s*version\\s*="))) and any(.[]; .filename | IN("Cargo.toml", "Cargo.lock") | not) then "it changes the version together with other files"
             else "" end' <<< "$files")
           if [ "$problems" -eq 0 ] && [ -z "$person" ]; then
             # Approve only the commit that was reviewed.
