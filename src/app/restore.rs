@@ -49,6 +49,10 @@ impl App {
         });
         self.zoom = state.zoom;
         self.model.agents_collapsed = state.agents_collapsed;
+        // From the oldest, because each goes to the top.
+        for dir in state.recent_dirs.into_iter().rev() {
+            self.model.remember_dir(dir);
+        }
         let sections: Vec<SectionId> = state
             .sections
             .iter()

@@ -1,5 +1,7 @@
 //! What the user can ask the app to do, and the shortcuts for it.
 
+use std::path::PathBuf;
+
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 
 use crate::model::{SectionId, TabId, TermId};
@@ -27,8 +29,16 @@ pub enum Destination {
 pub enum Command {
     /// Opens a terminal in a new tab, in the directory of the active pane.
     Open(Destination),
-    /// Lets the user choose the directory for a new tab.
+    /// Shows the last chosen directories to open one in a new tab, or the dialog if there are none.
     OpenDirectory(Destination),
+    /// Lets the user choose the directory for a new tab in a dialog.
+    ChooseDirectory(Destination),
+    /// Opens one of the last chosen directories in a new tab, if it still exists.
+    OpenRecent(PathBuf, Destination),
+    /// Forgets the last chosen directories.
+    ClearRecent,
+    /// Closes the menu of the last chosen directories.
+    CloseMenu,
     /// Adds a section inside this one, or outside any, and starts naming it.
     NewSection(Option<SectionId>),
     /// Hides what is in a section, or shows it again.

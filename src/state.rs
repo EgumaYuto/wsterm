@@ -4,7 +4,7 @@ use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::model::{Model, SectionId};
 
@@ -22,6 +22,16 @@ pub struct State {
     /// The list of agents is collapsed. Until 0.3.0, `others_collapsed` hid only those outside cabostty.
     /// It is ignored, so that an update does not hide the others.
     pub agents_collapsed: bool,
+    /// Directories chosen for new tabs, newest first.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "absolute_paths")]
+    pub recent_dirs: Vec<PathBuf>,
+}
+
+/// Skips everything else instead of failing, because the tabs are worth more than this list.
+fn absolute_paths<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<PathBuf>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let paths = value.as_array().into_iter().flatten().filter_map(|v| v.as_str()).map(PathBuf::from);
+    Ok(paths.filter(|path| path.is_absolute()).collect())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -90,6 +100,7 @@ impl State {
             active: model.active,
             zoom,
             agents_collapsed: model.agents_collapsed,
+            recent_dirs: model.recent_dirs.clone(),
         }
     }
 }
@@ -197,6 +208,8 @@ mod tests {
         m.pane_mut(2).unwrap().session = Some("s".into());
         m.select(0);
         m.agents_collapsed = true;
+        m.remember_dir("/a".into());
+        m.remember_dir("/b".into());
         let work = m.add_section(None, "work");
         m.add_section(Some(work), "empty");
         m.open_in_new_tab(4, "c", Some(work));
@@ -207,6 +220,7 @@ mod tests {
         assert_eq!(state.sections, [section("work", None, true), section("empty", Some(0), false)]);
         assert_eq!((state.tabs[0].section, state.active), (Some(0), 1));
         assert!(state.agents_collapsed);
+        assert_eq!(state.recent_dirs, [PathBuf::from("/b"), PathBuf::from("/a")]);
         assert_eq!(state.tabs[1].panes[1].cwd.as_deref(), Some(Path::new("/tmp")));
         assert_eq!(state.tabs[1].panes[1].session.as_deref(), Some("s"));
 
@@ -252,10 +266,26 @@ mod tests {
             active: 1,
             zoom: 2.0,
             agents_collapsed: true,
+            recent_dirs: vec![],
         };
         assert_eq!(serde_json::from_str::<State>(json).unwrap(), expected);
         let json: serde_json::Value = serde_json::from_str(json).unwrap();
         assert_eq!(serde_json::to_value(expected).unwrap(), json, "the format stays");
+    }
+
+    #[test]
+    fn a_broken_list_of_directories_loses_no_tabs() {
+        for (list, expected) in [
+            ("null", &[][..]),
+            ("3", &[]),
+            (r#"{"a":"/a"}"#, &[]),
+            (r#"["/a",null,4,["/b"],"","c","/d"]"#, &["/a", "/d"]),
+        ] {
+            let json = format!(r#"{{"workspaces":[{{"tabs":[{{"cwd":"/x"}}]}}],"recent_dirs":{list},"zoom":2.0}}"#);
+            let state: State = serde_json::from_str(&json).unwrap();
+            assert_eq!((state.tabs.len(), state.zoom), (1, 2.0), "{list}");
+            assert_eq!(state.recent_dirs, expected.iter().map(PathBuf::from).collect::<Vec<_>>(), "{list}");
+        }
     }
 
     #[test]

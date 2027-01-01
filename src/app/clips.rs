@@ -16,7 +16,7 @@ use egui_kittest::TestRenderer;
 use egui_kittest::wgpu::WgpuTestRenderer;
 use egui_system_font_provider::SystemFontProvider;
 
-use super::tests::{CMD, Home, Outside, key_event, text_in};
+use super::tests::{CMD, Home, Outside, key_event, release, text_in};
 use super::{App, POLL, Paths};
 use crate::i18n::{Language, t};
 use crate::model::{Item, Status};
@@ -57,8 +57,9 @@ enum View {
 type Script = fn(&mut Clip, Language);
 
 /// Name, view and script of each clip.
-const CLIPS: [(&str, View, Script); 11] = [
+const CLIPS: [(&str, View, Script); 12] = [
     ("panes", View::Window(vec2(760.0, 420.0)), panes),
+    ("directories", View::Window(vec2(600.0, 340.0)), directories),
     ("sections", View::Window(vec2(600.0, 300.0)), sections),
     ("collapse", View::Window(vec2(600.0, 300.0)), collapse),
     ("move-tabs", View::Window(vec2(600.0, 300.0)), move_tabs),
@@ -116,6 +117,38 @@ fn panes(clip: &mut Clip, language: Language) {
     clip.enter("cat README.md", |app| active_text(app).contains(&readme[..3]));
     clip.pause(0.4);
     clip.click(pos2(640.0, 230.0));
+    clip.pause(1.4);
+}
+
+/// Opens one of the last chosen directories with the keys, and another one with the pointer.
+fn directories(clip: &mut Clip, _: Language) {
+    for dir in ["work/site/docs", "my-app/docs", "work/api", "my-app"] {
+        let dir = clip.home.0.join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        clip.app.model.remember_dir(dir);
+    }
+    clip.go("notes");
+
+    clip.pause(0.6);
+    clip.show_keys("⌘O", KEYS_SHOWN);
+    clip.run(vec![key_event(CMD, Key::O)]);
+    clip.pause(1.1);
+    clip.show_keys("↓", KEYS_SHOWN);
+    clip.run(vec![key_event(Modifiers::NONE, Key::ArrowDown)]);
+    clip.pause(0.9);
+    clip.show_keys("Enter", KEYS_SHOWN);
+    // `go` leaves the key down, and the menu ignores a key that is held down.
+    clip.run(vec![release(Modifiers::NONE, Key::Enter), key_event(Modifiers::NONE, Key::Enter)]);
+    clip.settle("the shell starts", |app| app.model.tabs.len() == 2 && active_text(app).contains("api"));
+    clip.pause(1.2);
+    let button = clip.find("📂").center();
+    clip.click(button);
+    clip.pause(0.6);
+    let entry = clip.find("~/work/site/docs").center();
+    clip.click(entry);
+    clip.settle("the shell starts", |app| app.model.tabs.len() == 3 && active_text(app).contains("docs"));
+    clip.move_away();
+    assert_eq!(clip.app.model.recent_dirs[0], clip.home.0.join("work/site/docs"));
     clip.pause(1.4);
 }
 

@@ -27,6 +27,7 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/terminal/link.rs`: finds URLs and OSC 8 links in the terminal
 - `src/terminal/input.rs`: converts keys and pasted text to bytes
 - `src/ui/panes.rs`: panes side by side and their dividers; draws the terminals and returns commands
+- `src/ui/directory_menu.rs`: menu of the last chosen directories; takes all key input while it shows, and returns commands
 - `src/ui/notices.rs`: messages above the panes; returns commands
 - `src/ui/settings.rs`: settings window
 - `src/ui/sidebar.rs`: sidebar and renaming; returns commands instead of changing the app

@@ -28,6 +28,7 @@ use crate::terminal::colors;
 use crate::terminal::fonts::BOLD;
 use crate::terminal::session::{Session, Size};
 use crate::terminal::view::TermView;
+use crate::ui::directory_menu::{self, DirectoryMenu};
 use crate::ui::notices::Notices;
 use crate::ui::panes::Panes;
 use crate::ui::sidebar::{Rename, Sidebar};
@@ -38,6 +39,9 @@ use crate::update::Updater;
 const POLL: Duration = Duration::from_millis(700);
 /// How often to check whether a shell is ready for the command that waits for it.
 const SHELL_POLL: Duration = Duration::from_millis(20);
+
+/// How long to wait for disks to tell whether directories exist. Then those on a disk that hangs count as missing.
+const DIRECTORY_CHECK: Duration = Duration::from_millis(300);
 
 /// Files and directories outside the app that it uses. Tests use their own.
 struct Paths {
@@ -61,6 +65,10 @@ pub struct App {
     last_poll: Instant,
     /// State of the sidebar. While set, the terminal has no focus and the shortcuts are off.
     rename: Option<Rename>,
+    /// The last chosen directories, while they show. They get all key input then.
+    directory_menu: Option<DirectoryMenu>,
+    /// Lets the user choose a directory, starting in the given one. Blocks until then. Tests use their own.
+    directory_dialog: Box<dyn Fn(Option<PathBuf>) -> Option<PathBuf>>,
     /// Terminal the user tried to close while its agent was running, and when. A second try closes it.
     close_armed: Option<(Target, Instant)>,
     error: Option<String>,
@@ -94,6 +102,8 @@ impl App {
             rx,
             last_poll: Instant::now(),
             rename: None,
+            directory_menu: None,
+            directory_dialog: Box::new(directory_dialog),
             close_armed: None,
             error: None,
             config,
@@ -172,16 +182,45 @@ impl App {
         }
     }
 
-    /// Lets the user choose a directory and opens it in a new tab. Blocks until the dialog closes.
+    /// Shows the last chosen directories, or the dialog if there are none that exist.
     fn open_directory(&mut self, ctx: &egui::Context, destination: Destination) {
-        let mut dialog =
-            rfd::FileDialog::new().set_title(t!("sidebar.choose_directory")).set_can_create_directories(true);
-        if let Some(dir) = self.active_cwd() {
-            dialog = dialog.set_directory(dir);
+        let dirs = existing(&self.model.recent_dirs, DIRECTORY_CHECK, Path::is_dir);
+        if dirs.is_empty() {
+            return self.choose_directory(ctx, destination);
         }
-        if let Some(dir) = dialog.pick_folder() {
-            self.open_tab(ctx, Some(dir), destination);
+        // The menu covers the sidebar, so nothing can be dropped there any more.
+        egui::DragAndDrop::clear_payload(ctx);
+        self.directory_menu = Some(DirectoryMenu::new(destination, dirs));
+    }
+
+    /// Lets the user choose a directory and opens it in a new tab. Blocks until the dialog closes.
+    fn choose_directory(&mut self, ctx: &egui::Context, destination: Destination) {
+        if let Some(dir) = (self.directory_dialog)(self.active_cwd()) {
+            self.open_chosen(ctx, dir, destination);
         }
+    }
+
+    /// Opens one of the last chosen directories. It can have disappeared since the menu showed it, and then
+    /// the shell would start somewhere else.
+    fn open_recent(&mut self, ctx: &egui::Context, dir: PathBuf, destination: Destination) {
+        if existing(std::slice::from_ref(&dir), DIRECTORY_CHECK, Path::is_dir).is_empty() {
+            self.error = Some(t!("error.directory", path = dir.display()));
+        } else {
+            self.open_chosen(ctx, dir, destination);
+        }
+    }
+
+    fn open_chosen(&mut self, ctx: &egui::Context, dir: PathBuf, destination: Destination) {
+        self.model.remember_dir(dir.clone());
+        self.open_tab(ctx, Some(dir), destination);
+    }
+
+    /// Runs a command of the menu, each of which closes it.
+    fn run_from_menu(&mut self, ctx: &egui::Context, command: Command) {
+        self.directory_menu = None;
+        self.run(ctx, command);
+        // The terminal gets the focus back.
+        ctx.request_repaint();
     }
 
     fn active_cwd(&self) -> Option<PathBuf> {
@@ -345,6 +384,10 @@ impl App {
                 self.open_tab(ctx, self.active_cwd(), destination);
             }
             Command::OpenDirectory(destination) => self.open_directory(ctx, destination),
+            Command::ChooseDirectory(destination) => self.choose_directory(ctx, destination),
+            Command::OpenRecent(dir, destination) => self.open_recent(ctx, dir, destination),
+            Command::ClearRecent => self.model.recent_dirs.clear(),
+            Command::CloseMenu => self.directory_menu = None,
             Command::NewSection(parent) => {
                 let id = self.model.add_section(parent, t!("sidebar.new_section"));
                 self.start_rename(Target::Section(id));
@@ -419,6 +462,32 @@ fn tab_name(cwd: Option<&Path>) -> String {
     cwd.map_or_else(|| "~".into(), process::auto_name)
 }
 
+/// Shows the dialog of macOS.
+fn directory_dialog(start: Option<PathBuf>) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new().set_title(t!("sidebar.choose_directory")).set_can_create_directories(true);
+    if let Some(dir) = start {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.pick_folder()
+}
+
+/// The directories that exist, in the same order. Asks in threads, because a disk that does not answer
+/// would block the window. Those without an answer after `limit` count as missing.
+fn existing(dirs: &[PathBuf], limit: Duration, exists: fn(&Path) -> bool) -> Vec<PathBuf> {
+    let (tx, rx) = mpsc::channel();
+    for (i, dir) in dirs.iter().cloned().enumerate() {
+        let tx = tx.clone();
+        std::thread::spawn(move || tx.send((i, exists(&dir))));
+    }
+    drop(tx);
+    let end = Instant::now() + limit;
+    let mut found = vec![false; dirs.len()];
+    while let Ok((i, exists)) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+        found[i] = exists;
+    }
+    dirs.iter().zip(found).filter(|(_, found)| *found).map(|(dir, _)| dir.clone()).collect()
+}
+
 /// The parts of a frame, without `eframe::Frame` so that tests can call them.
 impl App {
     /// Handles events, polling and shortcuts, before drawing.
@@ -438,9 +507,18 @@ impl App {
         if self.sessions.values().filter(|s| s.type_held()).count() > 0 {
             ctx.request_repaint_after(SHELL_POLL);
         }
-        if self.rename.is_none() {
+        if let Some(menu) = &mut self.directory_menu {
+            if let Some(command) = menu.keys(ctx) {
+                self.run_from_menu(ctx, command);
+            }
+        } else if self.rename.is_none() {
             for command in command::shortcuts(ctx) {
                 self.run(ctx, command);
+                if self.directory_menu.is_some() {
+                    // The menu gets the keys now, also if this frame started a rename before.
+                    self.rename = None;
+                    break;
+                }
             }
         }
         // If no shell could start, stay open to show why until the user dismisses it.
@@ -454,7 +532,7 @@ impl App {
     fn show(&mut self, ui: &mut Ui) {
         // Decide this before the sidebar, so the Enter that confirms a name
         // does not reach the terminal in the same frame.
-        let focused = self.rename.is_none();
+        let focused = self.rename.is_none() && self.directory_menu.is_none();
         self.cancel_stale_rename(ui.ctx());
         let title = self.model.tabs.get(self.model.active).map_or_else(String::new, |tab| tab.label().to_owned());
         let fill = ui.visuals().panel_fill;
@@ -515,6 +593,14 @@ impl App {
         // After drawing, so the next frame shows the result.
         for command in commands {
             self.run(&ui.ctx().clone(), command);
+        }
+        if let Some(menu) = &mut self.directory_menu {
+            let command = menu.show(ui.ctx(), self.paths.home.as_deref(), &self.config.style.colors);
+            if let Some(command) = command {
+                self.run_from_menu(&ui.ctx().clone(), command);
+            }
+        } else {
+            directory_menu::cover_after_click(ui.ctx());
         }
     }
 }
@@ -3394,5 +3480,419 @@ mod tests {
         h.press(CMD, Key::Num4);
         h.set_own_status("idle");
         assert_eq!(alerts(&mut h), []);
+    }
+    pub(super) fn release(modifiers: Modifiers, key: Key) -> Event {
+        Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers }
+    }
+
+    impl Harness {
+        /// Creates directories in the home.
+        fn make_dirs<const N: usize>(&self, names: [&str; N]) -> [PathBuf; N] {
+            names.map(|name| {
+                let dir = self.home.0.join(name);
+                std::fs::create_dir_all(&dir).unwrap();
+                dir
+            })
+        }
+
+        /// The dialog gives this answer from now on. Returns the number of times it was opened.
+        fn answer_dialog(&mut self, answer: Option<&Path>) -> std::rc::Rc<std::cell::Cell<usize>> {
+            let (opened, answer) = (std::rc::Rc::<std::cell::Cell<usize>>::default(), answer.map(PathBuf::from));
+            let count = opened.clone();
+            self.app.directory_dialog = Box::new(move |_| {
+                count.set(count.get() + 1);
+                answer.clone()
+            });
+            opened
+        }
+
+        /// Presses a key and releases it. `press` and `enter` leave it down, and then egui takes the next press
+        /// as holding it.
+        fn tap(&mut self, modifiers: Modifiers, key: Key) {
+            self.frame(vec![release(modifiers, key), key_event(modifiers, key)]);
+            self.frame(vec![release(modifiers, key)]);
+        }
+
+        /// Starts with these directories in the list, the first one at the top, and opens the menu.
+        fn open_menu(&mut self, dirs: &[PathBuf]) {
+            self.app.model.recent_dirs = dirs.to_vec();
+            self.tap(CMD, Key::O);
+            assert!(self.app.directory_menu.is_some());
+        }
+
+        fn open_directory_button(&self) -> Pos2 {
+            self.texts.iter().find(|(text, _)| text == "📂").unwrap().1.center()
+        }
+
+        /// Middle of this text in the menu, which is drawn last.
+        fn in_menu(&self, text: &str) -> Pos2 {
+            let found = self.texts.iter().rfind(|(t, _)| t == text);
+            found.unwrap_or_else(|| panic!("{text} is not in {:?}", self.texts)).1.center()
+        }
+
+        /// Directory of the active pane when it was opened.
+        fn active_dir(&self) -> &Path {
+            self.app.model.active_pane().unwrap().cwd.as_deref().unwrap()
+        }
+
+        /// What is typed reaches the active terminal again.
+        fn check_focus(&mut self) {
+            self.frame(vec![]);
+            self.frame(vec![]);
+            assert!(self.ctx.memory(|m| m.focused()).is_some());
+            self.check_input();
+        }
+    }
+
+    #[test]
+    fn chosen_directories_are_remembered() {
+        let mut h = Harness::new("recent");
+        let dirs = h.make_dirs(["a", "b", "c", "d", "e", "f"]);
+        // Without a list, both open the dialog directly.
+        let opened = h.answer_dialog(None);
+        h.tap(CMD, Key::O);
+        let button = h.open_directory_button();
+        h.click(button);
+        assert_eq!((opened.get(), h.ids().len(), h.app.model.recent_dirs.len()), (2, 1, 0), "canceled");
+        assert!(h.app.directory_menu.is_none());
+
+        h.answer_dialog(Some(&dirs[0]));
+        h.tap(CMD, Key::O);
+        assert_eq!((h.ids().len(), h.active_dir()), (2, &*dirs[0]));
+        for dir in &dirs[1..] {
+            let opened = h.answer_dialog(Some(dir));
+            // The second ⌘O opens the dialog.
+            h.tap(CMD, Key::O);
+            assert_eq!(opened.get(), 0);
+            h.tap(CMD, Key::O);
+            assert_eq!((opened.get(), h.active_dir()), (1, &**dir));
+            assert!(h.app.directory_menu.is_none());
+        }
+        let newest = |order: [usize; 5]| order.map(|i| dirs[i].clone());
+        assert_eq!(h.app.model.recent_dirs, newest([5, 4, 3, 2, 1]));
+        h.answer_dialog(Some(&dirs[3]));
+        h.tap(CMD, Key::O);
+        h.tap(CMD, Key::O);
+        assert_eq!(h.app.model.recent_dirs, newest([3, 5, 4, 2, 1]), "chosen again in the dialog");
+        h.answer_dialog(None);
+        h.tap(CMD, Key::O);
+        h.tap(CMD, Key::O);
+        assert_eq!(h.app.model.recent_dirs, newest([3, 5, 4, 2, 1]), "canceled");
+
+        let mut h = h.restart();
+        assert_eq!(h.app.model.recent_dirs, newest([3, 5, 4, 2, 1]));
+        let tabs = h.ids().len();
+        h.tap(CMD, Key::O);
+        for text in ["d", "~/d", "~/b"] {
+            h.in_menu(text);
+        }
+        h.tap(Modifiers::NONE, Key::ArrowDown);
+        h.tap(Modifiers::NONE, Key::Enter);
+        assert_eq!((h.ids().len(), h.active_dir()), (tabs + 1, &*dirs[5]));
+        assert_eq!(h.app.model.recent_dirs, newest([5, 3, 4, 2, 1]), "chosen again in the menu");
+    }
+
+    #[test]
+    fn the_menu_opens_tabs_where_the_dialog_does() {
+        let mut h = Harness::new("recent-section");
+        let dirs = h.make_dirs(["a", "b"]);
+        h.new_section();
+        h.escape();
+        let section = h.app.model.sections[0].id;
+        let tab = h.app.model.tabs[0].id;
+        h.app.model.move_tab(tab, Some(section), None);
+        h.open_menu(&dirs);
+        h.tap(Modifiers::NONE, Key::Enter);
+        assert_eq!((h.app.model.active_section(), h.active_dir()), (Some(section), &*dirs[0]));
+
+        let button = h.open_directory_button();
+        h.click(button);
+        let entry = h.in_menu("b");
+        h.click(entry);
+        assert_eq!((h.app.model.active_section(), h.active_dir()), (None, &*dirs[1]));
+
+        // Also through the dialog.
+        h.app.model.focus(1);
+        let chosen = h.make_dirs(["c", "d"]);
+        h.answer_dialog(Some(&chosen[0]));
+        h.click(button);
+        let entry = h.in_menu(t!("directories.another"));
+        h.click(entry);
+        assert_eq!((h.app.model.active_section(), h.active_dir()), (None, &*chosen[0]));
+        h.app.model.focus(1);
+        h.answer_dialog(Some(&chosen[1]));
+        h.tap(CMD, Key::O);
+        h.tap(CMD, Key::O);
+        assert_eq!((h.app.model.active_section(), h.active_dir()), (Some(section), &*chosen[1]));
+    }
+
+    #[test]
+    fn keys_go_only_to_the_menu() {
+        let mut h = Harness::new("recent-keys");
+        let dirs = h.make_dirs(["a", "b"]);
+        h.wait_for_shell();
+        h.press(CMD, Key::D);
+        h.wait_for_shell();
+        // Shows what is typed, also control characters.
+        h.enter("stty -echoctl; echo sta''rted; cat -v");
+        h.wait("cat runs", |app| screen(app).contains("started"));
+        let before = screen(&h.app);
+        let layout = (h.ids(), h.active());
+
+        // What is pressed with ⌘O in one frame does not reach the terminal either.
+        h.app.model.recent_dirs = dirs.to_vec();
+        h.frame(vec![key_event(CMD, Key::O), key_event(CMD, Key::W), Event::Text("x".into())]);
+        h.frame(vec![release(CMD, Key::O)]);
+        let check_shortcuts = |h: &mut Harness| {
+            for (modifiers, key) in [
+                (CMD, Key::T),
+                (CMD, Key::D),
+                (CMD, Key::W),
+                (CMD, Key::R),
+                (CMD, Key::OpenBracket),
+                (CMD, Key::Plus),
+                (CMD, Key::Comma),
+                (Modifiers::NONE, Key::Tab),
+                (Modifiers::NONE, Key::ArrowLeft),
+                (Modifiers::NONE, Key::A),
+            ] {
+                h.tap(modifiers, key);
+            }
+            let ime = egui::ImeEvent::Commit("い".into());
+            h.frame(vec![Event::Text("y".into()), Event::Paste("z".into()), Event::Copy, Event::Ime(ime)]);
+            assert!(h.app.directory_menu.is_some() && h.app.rename.is_none() && h.app.config.settings.is_none());
+            assert_eq!((h.ids(), h.active(), h.app.font_size()), (layout.0.clone(), layout.1, 13.0));
+        };
+        check_shortcuts(&mut h);
+        h.frame(vec![key_event(Modifiers::NONE, Key::Escape), Event::Text("v".into())]);
+        assert!(h.app.directory_menu.is_none());
+
+        // The Enter that chooses opens only the tab.
+        h.open_menu(&dirs);
+        let enter = [release(Modifiers::NONE, Key::Enter), key_event(Modifiers::NONE, Key::Enter)];
+        h.frame(enter.into_iter().chain([Event::Text("w".into())]).collect());
+        assert_eq!(h.ids().len(), 2);
+        h.app.model.focus(layout.0[0][1]);
+        h.frame(vec![]);
+        h.frame(vec![Event::Text("end".into()), key_event(Modifiers::NONE, Key::Enter)]);
+        h.wait("the input arrives", |app| screen(app).matches("end").count() == 2);
+        let typed = screen(&h.app).replace(' ', "").replacen(before.replace(' ', "").trim_end(), "", 1);
+        assert_eq!(typed, "endend", "only what was typed after the menu");
+    }
+
+    #[test]
+    fn the_terminal_gets_the_focus_back_from_the_menu() {
+        let mut h = Harness::new("recent-focus");
+        let dirs = h.make_dirs(["a"]);
+        h.wait_for_shell();
+        let terminal = h.ctx.memory(|m| m.focused());
+        h.open_menu(&dirs);
+        h.frame(vec![]);
+        assert_ne!(h.ctx.memory(|m| m.focused()), terminal);
+        h.tap(Modifiers::NONE, Key::Escape);
+        h.check_focus();
+        assert_eq!(h.ctx.memory(|m| m.focused()), terminal);
+
+        // A click elsewhere only closes the menu.
+        h.open_menu(&dirs);
+        let other = pos2(900.0, 600.0);
+        h.click(other);
+        assert!(h.app.directory_menu.is_none());
+        assert_eq!(h.ids(), [[1]]);
+        h.frame(vec![Event::Text("#".into())]);
+        h.check_focus();
+
+        h.open_menu(&dirs);
+        h.tap(Modifiers::NONE, Key::Enter);
+        h.wait_for_shell();
+        h.check_focus();
+    }
+
+    #[test]
+    fn clicks_do_not_reach_what_is_behind_the_menu() {
+        let mut h = Harness::new("recent-clicks");
+        let dirs = h.make_dirs(["a"]);
+        h.rename("first");
+        h.press(CMD, Key::T);
+        h.rename("second");
+        let first = h.row("first");
+        let plus = h.bar_plus(2);
+        h.open_menu(&dirs);
+        h.click(plus);
+        assert!(h.app.directory_menu.is_none());
+        assert_eq!((h.ids().len(), h.active()), (2, (1, 0)));
+        // The second click of a double click does nothing, and a later one works.
+        h.click_again(plus);
+        assert_eq!(h.ids().len(), 2);
+        h.click(plus);
+        assert_eq!(h.ids().len(), 3);
+
+        // The same for an entry with a tab behind it.
+        h.open_menu(&dirs);
+        let entry = h.in_menu("a");
+        assert!((entry.y - first.y).abs() < 30.0, "{entry:?} {first:?}");
+        h.click(entry);
+        assert_eq!((h.ids().len(), h.active()), (4, (3, 0)));
+        h.click_again(entry);
+        h.frame(vec![]);
+        assert_eq!((h.ids().len(), h.active(), h.app.rename.is_none()), (4, (3, 0), true));
+
+        // A double click on the button leaves the menu open.
+        let button = h.open_directory_button();
+        h.click(button);
+        h.click_again(button);
+        assert!(h.app.directory_menu.is_some());
+        h.click(button);
+        assert!(h.app.directory_menu.is_none(), "a later click closes it");
+    }
+
+    #[test]
+    fn holding_the_shortcut_down_opens_only_the_menu() {
+        let mut h = Harness::new("recent-hold");
+        let dirs = h.make_dirs(["a"]);
+        let opened = h.answer_dialog(None);
+        h.app.model.recent_dirs = dirs.to_vec();
+        for _ in 0..5 {
+            h.press(CMD, Key::O);
+        }
+        assert!(h.app.directory_menu.is_some() && opened.get() == 0);
+    }
+
+    #[test]
+    fn the_shortcut_for_the_menu_ends_a_rename_of_the_same_frame() {
+        let mut h = Harness::new("recent-rename");
+        let dirs = h.make_dirs(["a"]);
+        h.app.model.recent_dirs = dirs.to_vec();
+        h.frame(vec![key_event(CMD, Key::R), key_event(CMD, Key::O)]);
+        assert!(h.app.directory_menu.is_some() && h.app.rename.is_none());
+    }
+
+    #[test]
+    fn the_pointer_and_the_keys_select_in_the_menu() {
+        let mut h = Harness::new("recent-select");
+        let dirs = h.make_dirs(["a", "b", "c"]);
+        h.open_menu(&dirs);
+        let b = h.in_menu("b");
+        h.frame(vec![Event::PointerMoved(b + vec2(5.0, 0.0))]);
+        h.frame(vec![Event::PointerMoved(b)]);
+        let c = h.in_menu("c");
+        for pos in [c, b] {
+            h.frame(vec![Event::PointerMoved(pos)]);
+            let entries = h.fills.iter().filter(|r| r.width() > 300.0 && (25.0..60.0).contains(&r.height()));
+            let entries = entries.filter(|r| r.contains(b) || r.contains(c)).count();
+            assert_eq!(entries, 1, "one entry is selected");
+        }
+        h.frame(vec![]);
+        // The pointer at rest leaves the selection alone.
+        h.tap(Modifiers::NONE, Key::ArrowDown);
+        h.frame(vec![]);
+        h.tap(Modifiers::NONE, Key::Enter);
+        assert_eq!(h.active_dir(), dirs[2]);
+
+        // Up from the first entry goes to the last one.
+        h.open_menu(&dirs);
+        h.tap(Modifiers::NONE, Key::ArrowUp);
+        h.tap(Modifiers::NONE, Key::ArrowUp);
+        let opened = h.answer_dialog(None);
+        h.tap(Modifiers::NONE, Key::Enter);
+        assert_eq!(opened.get(), 1);
+    }
+
+    #[test]
+    fn clearing_the_list_lasts() {
+        let mut h = Harness::new("recent-clear");
+        let dirs = h.make_dirs(["a", "b"]);
+        h.open_menu(&dirs);
+        h.tap(Modifiers::NONE, Key::ArrowUp);
+        h.tap(Modifiers::NONE, Key::Enter);
+        assert!(h.app.model.recent_dirs.is_empty() && h.app.directory_menu.is_none());
+        let opened = h.answer_dialog(None);
+        h.tap(CMD, Key::O);
+        assert_eq!(opened.get(), 1);
+
+        h.open_menu(&dirs);
+        let clear = h.in_menu(t!("directories.clear"));
+        h.click(clear);
+        assert!(h.app.model.recent_dirs.is_empty());
+        let mut h = h.restart();
+        let opened = h.answer_dialog(None);
+        h.tap(CMD, Key::O);
+        assert!(opened.get() == 1 && h.app.directory_menu.is_none());
+    }
+
+    #[test]
+    fn missing_directories_are_left_out_but_kept() {
+        let mut h = Harness::new("recent-missing");
+        let dirs = h.make_dirs(["a", "b"]);
+        std::fs::remove_dir(&dirs[0]).unwrap();
+        h.open_menu(&dirs);
+        assert!(!h.shows("~/a") && h.shows("~/b"));
+
+        // This one disappears while the menu shows.
+        std::fs::remove_dir(&dirs[1]).unwrap();
+        h.tap(Modifiers::NONE, Key::Enter);
+        h.frame(vec![]);
+        assert_eq!(h.ids(), [[1]]);
+        assert!(h.app.error.as_ref().unwrap().contains(dirs[1].to_str().unwrap()));
+        assert_eq!(h.app.model.recent_dirs, dirs);
+
+        // With none left, the dialog opens directly.
+        let opened = h.answer_dialog(None);
+        h.tap(CMD, Key::O);
+        assert!(opened.get() == 1 && h.app.directory_menu.is_none());
+        let mut h = h.restart();
+        assert_eq!(h.app.model.recent_dirs, dirs);
+        h.make_dirs(["a"]);
+        h.tap(CMD, Key::O);
+        h.tap(Modifiers::NONE, Key::Enter);
+        assert_eq!(h.active_dir(), dirs[0]);
+    }
+
+    #[test]
+    fn a_disk_that_hangs_does_not_block_the_menu() {
+        let dirs = ["/fast", "/hangs", "/missing", "/also"].map(PathBuf::from);
+        let start = Instant::now();
+        let found = existing(&dirs, Duration::from_secs(1), |dir| {
+            if dir == Path::new("/hangs") {
+                std::thread::sleep(Duration::from_secs(20));
+            }
+            dir != Path::new("/missing")
+        });
+        assert_eq!(found, [dirs[0].clone(), dirs[3].clone()]);
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn the_menu_fits_into_a_small_window() {
+        let mut h = Harness::new("recent-small");
+        let long = format!("{}/app", "a long name/".repeat(20));
+        let dirs = h.make_dirs(["a", "b", "c", "d", &long]);
+        h.window = vec2(260.0, 150.0);
+        h.open_menu(&dirs);
+        let window = Rect::from_min_size(Pos2::ZERO, h.window);
+        // Every entry becomes visible when it is selected.
+        for text in ["a", "b", "c", "d", "app", t!("directories.another"), t!("directories.clear")] {
+            h.frame(vec![]);
+            h.frame(vec![]);
+            // Not below the title bar, which has the buttons of macOS.
+            let entry = h.in_menu(text);
+            assert!(window.contains(entry) && entry.y > 28.0, "{text}: {:?}", h.texts);
+            if text == "app" {
+                let path = h.texts.iter().find(|(t, _)| t.starts_with('…') && t.ends_with("/app"));
+                let (_, rect) = path.unwrap_or_else(|| panic!("no path in {:?}", h.texts));
+                assert!(window.contains_rect(*rect), "{rect:?}");
+            }
+            h.tap(Modifiers::NONE, Key::ArrowDown);
+        }
+        h.frame(vec![]);
+        assert!(h.in_menu("a").y > 28.0, "back at the first entry");
+        // So small that nothing fits.
+        for size in [vec2(60.0, 40.0), vec2(10.0, 10.0)] {
+            h.window = size;
+            h.frame(vec![]);
+            h.frame(vec![]);
+        }
+        h.tap(Modifiers::NONE, Key::Enter);
+        assert_eq!(h.active_dir(), dirs[0]);
     }
 }

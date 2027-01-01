@@ -35,9 +35,24 @@ With nothing to restore, cabostty opens one tab in `~/.cabostty/ws`, creating th
 | Open a background session of Claude Code | Click it under "Agents" in the sidebar |
 | Split the current pane and open a terminal on its right | ⌘D |
 
-⌘T and ⌘D start in the working directory of the current terminal. The ⌘O dialog also starts there, and can create a new directory.
+⌘T and ⌘D start in the working directory of the current terminal. The dialog for choosing a directory also starts there, and can create a new directory.
 
 ![⌘T opens a terminal in a new tab, which adds a row of tabs above the terminal, and ⌘D splits it into two panes. ⌘\[ and a click then switch between the panes, and a line above the active one moves along.](media/panes.en.webp)
+
+### The last chosen directories
+
+cabostty remembers the last 5 directories you chose with ⌘O or 📂. From then on, both show a menu with them, the last one first. Each entry shows the name of the directory and its path. Directories you reach with `cd` are not added.
+
+| To | Do |
+|---|---|
+| Open one of the directories in a new tab | Click it, or select it with ↑ and ↓ and press Enter |
+| Choose another directory in the dialog | **Choose another directory…**, or ⌘O again |
+| Forget the directories | **Clear the list** |
+| Close the menu | Esc, or click elsewhere |
+
+The first entry is selected at the start, so ⌘O and Enter open the last directory again. Directories that do not exist at the moment, such as those on a disk that is not connected, are left out until they are back. With nothing to show, ⌘O and 📂 open the dialog directly.
+
+![⌘O shows a menu with four directories. ↓ and Enter open the second one in a new tab. A click on 📂 shows the menu again, with that directory at the top, and a click opens another one.](media/directories.en.webp)
 
 ### The row of tabs
 
@@ -218,6 +233,7 @@ When you quit and open cabostty again, it restores:
 - each pane's working directory (if a directory no longer exists, its closest existing parent)
 - the font size set with ⌘+ / ⌘-
 - whether the list of agents is collapsed
+- the last directories you chose with ⌘O or 📂
 - the Claude Code sessions that were running, each in its own pane
 
 The shells themselves start fresh. Screen contents and scrollback are not kept.

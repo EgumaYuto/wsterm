@@ -1,5 +1,6 @@
 //! Parts of the window around the terminals.
 
+pub mod directory_menu;
 pub mod notices;
 pub mod panes;
 pub mod settings;
