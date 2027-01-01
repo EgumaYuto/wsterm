@@ -1898,6 +1898,28 @@ mod tests {
     }
 
     #[test]
+    fn a_named_session_is_resumed_with_its_name_each_time() {
+        let mut h = Harness::start(Home::new("named").with_claude());
+        h.wait_for_shell();
+        let dir = h.home.first_dir();
+        std::fs::create_dir(dir.join("plugin")).unwrap();
+        std::fs::write(dir.join("settings.json"), "{}").unwrap();
+        let name = r#"it's "my" $(touch ran) `touch ran`; \ name"#;
+        let quoted = crate::args::quote(name);
+        h.enter(&format!("claude --settings settings.json --plugin-dir plugin --agent pm --name {quoted} --continue"));
+        let at = dir.display();
+        let args = format!("--settings={at}/settings.json\n--plugin-dir={at}/plugin\n--agent=pm\n--name={name}\n");
+        assert!(h.started().contains(&format!("--name\n{name}\n")));
+        for _ in 0..2 {
+            h = h.restart();
+            assert_eq!(h.started(), format!("--resume\n{SESSION}\n{args}"));
+            assert!(!dir.join("ran").exists());
+            h.frame(vec![]);
+            assert_eq!(h.not_resumed(), None);
+        }
+    }
+
+    #[test]
     fn a_session_without_arguments_is_resumed_without_any() {
         let mut h = Harness::start(Home::new("no-arguments").with_claude());
         h.wait_for_shell();

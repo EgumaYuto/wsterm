@@ -251,11 +251,11 @@ To resume a session, cabostty types `claude --resume` with the session's ID into
 
 These arguments of `claude` are saved with the session and added again when it is resumed, also if they came from an alias:
 
-- `--agent` and `--model`
+- `--agent`, `--model` and `--name` (or `-n`)
 - `--add-dir` and `--plugin-dir`
 - `--settings`, if its value is the path of a file
 
-Paths are saved as absolute ones. Nothing else is saved, because arguments can contain secrets. A prompt and arguments that only choose the session, such as `--resume` and `--continue`, are ignored.
+Paths are saved as absolute ones. Nothing else is saved, because arguments can contain secrets. A prompt and arguments that only choose the session, such as `--resume` and `--continue`, are ignored. A session started with `--name` gets that name again, even if you changed it with `/rename`.
 
 A session is not resumed if it was started with any other argument, such as JSON in `--settings`, `--permission-mode` or `--dangerously-skip-permissions`, or if a saved file or directory no longer exists. It could otherwise continue with other settings or permissions without you noticing. cabostty saves only that there was such an argument. The pane then starts with a plain shell in the same directory, and a message above the terminal shows the command to resume the session by hand. Click the message to copy the command and close the message, then add your arguments to the command. The message also goes away once Claude Code runs in the pane. Until then, it shows again at the next launch.
 
