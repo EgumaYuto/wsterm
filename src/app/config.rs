@@ -89,7 +89,8 @@ impl Config {
     }
 
     /// Shows the settings if they are open. Applies changes at once and saves them. Returns an error to show.
-    pub fn settings_window(&mut self, ctx: &egui::Context, home: Option<&Path>) -> Result<(), String> {
+    /// `denied` tells that macOS shows no notifications from cabostty.
+    pub fn settings_window(&mut self, ctx: &egui::Context, home: Option<&Path>, denied: bool) -> Result<(), String> {
         let Some(settings) = &mut self.settings else { return Ok(()) };
         let mut style = self.style.clone();
         let window = egui::ViewportBuilder::default()
@@ -102,7 +103,9 @@ impl Config {
             .with_minimize_button(false)
             .with_maximize_button(false);
         let response = fonts::with_settings_font(ctx, || {
-            ctx.show_viewport_immediate(settings_id(), window, |ui, _| settings.show(ui, &mut style, self.valid))
+            ctx.show_viewport_immediate(settings_id(), window, |ui, _| {
+                settings.show(ui, &mut style, self.valid, denied)
+            })
         });
         if response.changed {
             let font_changed = style.font.family != self.style.font.family;

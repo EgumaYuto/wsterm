@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 
 use crate::model::{SectionId, TabId, TermId};
+use crate::notify::Agent;
 
 /// Something in the sidebar that has a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -73,6 +74,8 @@ pub enum Command {
     Focus(TermId),
     /// Opens the background session with this ID in a new tab, or selects the pane that shows it.
     Attach(String),
+    /// Brings the window to the front and shows this agent, if it still exists.
+    ShowAgent(Agent),
     CycleTab(isize),
     CyclePane(isize),
     /// Collapses the list of all agents, or shows it again.

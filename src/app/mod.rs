@@ -22,6 +22,7 @@ use self::restore::{Storage, first_dir};
 use self::updates::Updates;
 use crate::i18n::t;
 use crate::model::{Model, TermId};
+use crate::notify::{Agent, Center, Notifications};
 use crate::process::{self, ClaudeSession};
 use crate::style;
 use crate::terminal::colors;
@@ -77,12 +78,16 @@ pub struct App {
     zoom: f32,
     storage: Storage,
     updates: Updates,
+    notifications: Notifications,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        Self::start(&cc.egui_ctx, Paths { home, claude: process::claude_dir(), shell: None })
+        let mut app = Self::start(&cc.egui_ctx, Paths { home, claude: process::claude_dir(), shell: None });
+        let wake = cc.egui_ctx.clone();
+        app.notifications = Notifications::new(Center::new(move || wake.request_repaint()));
+        app
     }
 
     /// Needs no window, so that tests can call it.
@@ -110,6 +115,7 @@ impl App {
             zoom: 0.0,
             storage: Storage::default(),
             updates: Updates::new(None),
+            notifications: Notifications::new(None),
         };
         app.restore(ctx);
         // Only the instance that owns the state updates, so that two never replace the app at once.
@@ -377,6 +383,35 @@ impl App {
         self.model.others = others;
     }
 
+    /// Notifies about agents that started to need an answer since the last call.
+    fn notify(&mut self, ctx: &egui::Context) {
+        // Also while the settings window has the focus.
+        let front = ctx.input(|i| i.raw.viewports.values().any(|window| window.focused == Some(true)));
+        // Only the instance that owns the state tells about background sessions, because all of them list the same.
+        let (background, enabled) = (self.storage.owned(), self.config.style.claude.notify);
+        self.notifications.update(&self.model, background, front, enabled);
+        if self.config.settings.is_some() {
+            self.notifications.check_permission();
+        }
+    }
+
+    /// Shows the agent of a notification, as a click in the sidebar does.
+    fn show_agent(&mut self, ctx: &egui::Context, agent: Agent) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.directory_menu = None;
+        // As with a click, a name being typed is complete.
+        ctx.memory_mut(|memory| memory.focused().into_iter().for_each(|id| memory.surrender_focus(id)));
+        self.run(
+            ctx,
+            match agent {
+                Agent::Pane(id) => Command::Focus(id),
+                Agent::Job(job) => Command::Attach(job),
+            },
+        );
+        ctx.request_repaint();
+    }
+
     /// The one place that runs commands.
     fn run(&mut self, ctx: &egui::Context, command: Command) {
         match command {
@@ -427,6 +462,7 @@ impl App {
             Command::Select(index) => self.model.select(index),
             Command::Focus(id) => self.model.focus(id),
             Command::Attach(job) => self.attach(ctx, &job),
+            Command::ShowAgent(agent) => self.show_agent(ctx, agent),
             Command::CycleTab(step) => self.model.cycle(step),
             Command::CyclePane(step) => self.model.cycle_pane(step),
             Command::ToggleAgents => self.model.agents_collapsed = !self.model.agents_collapsed,
@@ -496,10 +532,14 @@ impl App {
         if let Some(e) = self.updates.handle_events() {
             self.error = Some(e);
         }
+        for agent in self.notifications.clicked() {
+            self.run(ctx, Command::ShowAgent(agent));
+        }
         if self.last_poll.elapsed() >= POLL {
             self.last_poll = Instant::now();
             self.config.reload(ctx, self.paths.home.as_deref());
             self.poll_processes();
+            self.notify(ctx);
             self.save();
         }
         ctx.request_repaint_after(POLL);
@@ -537,7 +577,8 @@ impl App {
         let title = self.model.tabs.get(self.model.active).map_or_else(String::new, |tab| tab.label().to_owned());
         let fill = ui.visuals().panel_fill;
         title_bar(ui, &title, BOLD, fill, self.config.style.colors.muted, |ui| self.update_button(ui));
-        if let Err(e) = self.config.settings_window(&ui.ctx().clone(), self.paths.home.as_deref()) {
+        let denied = self.notifications.denied();
+        if let Err(e) = self.config.settings_window(&ui.ctx().clone(), self.paths.home.as_deref(), denied) {
             self.error = Some(e);
         }
         // When the configured width changes, forget the width set by dragging.
@@ -625,6 +666,7 @@ impl eframe::App for App {
         }
         self.poll_processes();
         self.save();
+        self.notifications.remove_on_exit();
         self.updates.install_on_exit();
     }
 }
@@ -633,6 +675,7 @@ impl eframe::App for App {
 mod tests {
     use super::*;
     use crate::model::Item;
+    use crate::notify::{self, Request};
     use crate::state::{State, Store};
     use crate::update::{self, Update};
     use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, pos2, vec2};
@@ -715,6 +758,8 @@ mod tests {
         /// Size of the window.
         window: egui::Vec2,
         fullscreen: bool,
+        /// The window has the focus.
+        focused: bool,
         /// The app asked to close the window in the last frame.
         closing: bool,
         // Dropped last, after the shells.
@@ -744,6 +789,7 @@ mod tests {
                 alerts: vec![],
                 window: vec2(1100.0, 700.0),
                 fullscreen: false,
+                focused: false,
                 closing: false,
                 home,
             };
@@ -763,7 +809,8 @@ mod tests {
             self.time += 1.0 / 60.0;
             let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, self.window));
             let mut raw = egui::RawInput { screen_rect, time: Some(self.time), events, ..Default::default() };
-            raw.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().fullscreen = Some(self.fullscreen);
+            let window = raw.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+            (window.fullscreen, window.focused) = (Some(self.fullscreen), Some(self.focused));
             let app = &mut self.app;
             let mut output = self.ctx.run_ui(raw, |ui| {
                 app.step(ui.ctx());
@@ -1578,6 +1625,129 @@ mod tests {
         h.poll();
         assert_eq!(h.others(), ["Review"]);
         assert!(session.0.try_wait().unwrap().is_none(), "it still runs");
+    }
+
+    /// Collects the notifications instead of showing them.
+    fn fake_center(h: &mut Harness) -> (mpsc::Receiver<Request>, mpsc::Sender<notify::Event>) {
+        let (center, requests, events) = Center::fake();
+        h.app.notifications = Notifications::new(Some(center));
+        // From now on, an agent that is waiting has started to.
+        (0..3).for_each(|_| h.poll());
+        (requests, events)
+    }
+
+    fn shown(agent: Agent, name: &str) -> Request {
+        Request::Show { agent, name: name.into() }
+    }
+
+    #[test]
+    fn notifies_unless_the_user_looks_at_the_agent() {
+        let mut h = Harness::new("notify");
+        h.run_claude();
+        h.rename("tab");
+        h.set_own_status("busy");
+        let (requests, events) = fake_center(&mut h);
+        let sent = || requests.try_iter().collect::<Vec<_>>();
+
+        h.focused = true;
+        h.set_own_status("waiting");
+        assert_eq!(sent(), [], "its pane is active in the front app");
+        h.focused = false;
+        h.poll();
+        assert_eq!(sent(), [], "it did not start now");
+
+        h.set_own_status("busy");
+        h.set_own_status("waiting");
+        assert_eq!(sent(), [shown(Agent::Pane(1), "tab")], "cabostty is in the background");
+        h.set_own_status("busy");
+        assert_eq!(sent(), [Request::Remove(Agent::Pane(1))]);
+
+        // Another tab is active.
+        h.focused = true;
+        let pid = h.app.sessions[&1].foreground_pid().unwrap();
+        h.press(CMD, Key::T);
+        h.write_session(pid, r#""sessionId":"ed5aef47-9f7a-41b7-b774-429fb6d361e3","status":"waiting""#);
+        h.poll();
+        assert_eq!(sent(), [shown(Agent::Pane(1), "tab")]);
+
+        // A click ends what gets the keys in the window.
+        h.press(CMD, Key::R);
+        h.frame(vec![Event::Text("typed".into())]);
+        events.send(notify::Event::Clicked(Agent::Pane(1))).unwrap();
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert_eq!((h.active(), h.app.rename.is_some()), ((0, 0), false));
+        assert_eq!(h.app.model.tabs[1].name.as_deref(), Some("typed"));
+
+        h.kill();
+        h.wait("claude stopped", |app| app.model.agents().next().is_none());
+        (0..3).for_each(|_| h.poll());
+        assert_eq!(sent(), [Request::Remove(Agent::Pane(1))]);
+        h.press(CMD, Key::Num2);
+        h.app.close(1);
+        for agent in [Agent::Pane(1), Agent::Job("aaaa1111".into()), Agent::Job("; rm".into())] {
+            events.send(notify::Event::Clicked(agent)).unwrap();
+        }
+        h.frame(vec![]);
+        assert_eq!((h.ids(), h.active(), &h.app.error), (vec![vec![2]], (0, 0), &None), "they are gone");
+    }
+
+    #[test]
+    fn a_click_on_a_notification_opens_the_background_session() {
+        let mut h = Harness::new("notify-background");
+        fake_claude(&h.home, "sleep 600\n:\n");
+        let (requests, events) = fake_center(&mut h);
+        let sent = || requests.try_iter().collect::<Vec<_>>();
+        let job = || Agent::Job("aaaa1111".into());
+        let cwd = h.home.0.join("project");
+        let background = r#""jobId":"aaaa1111","name":"Review","kind":"bg","status":"waiting""#;
+        let _background = Outside::new(&h, &format!(r#"{background},"cwd":"{}""#, cwd.display()));
+        let _terminal = Outside::new(&h, r#""name":"elsewhere","kind":"interactive","status":"waiting""#);
+        h.poll();
+        assert_eq!(h.others().len(), 2);
+        assert_eq!(sent(), [shown(job(), "Review")], "the other one cannot be opened");
+
+        events.send(notify::Event::Clicked(job())).unwrap();
+        h.frame(vec![]);
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2]], (1, 0)));
+        h.wait("claude attach started", |app| app.model.active_pane().unwrap().agent);
+        h.press(CMD, Key::Num1);
+        (0..4).for_each(|_| h.poll());
+        assert_eq!(sent(), [], "the same agent is still waiting, now in a pane");
+        events.send(notify::Event::Clicked(job())).unwrap();
+        h.frame(vec![]);
+        assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2]], (1, 0)));
+
+        eframe::App::on_exit(&mut h.app);
+        assert_eq!(sent(), [Request::Remove(job()), Request::Finish]);
+    }
+
+    #[test]
+    fn a_restart_does_not_notify_about_agents_that_were_waiting() {
+        let mut h = Harness::new("notify-restart");
+        let background = r#""jobId":"aaaa1111","name":"Review","kind":"bg","status":"waiting""#;
+        let _background = Outside::new(&h, background);
+        let (center, requests, _events) = Center::fake();
+        h.app.notifications = Notifications::new(Some(center));
+        (0..5).for_each(|_| h.poll());
+        assert_eq!(h.others(), ["Review"]);
+        assert_eq!(requests.try_iter().collect::<Vec<_>>(), []);
+    }
+
+    #[test]
+    fn the_settings_tell_that_macos_allows_no_notifications() {
+        let mut h = Harness::new("notify-denied");
+        let (requests, events) = fake_center(&mut h);
+        h.press(CMD, Key::Comma);
+        h.poll();
+        assert_eq!(requests.try_iter().collect::<Vec<_>>(), [Request::CheckPermission]);
+        for denied in [true, false] {
+            events.send(notify::Event::Denied(denied)).unwrap();
+            h.click_text(t!("settings.general"));
+            h.frame(vec![]);
+            assert_eq!(h.shows(t!("settings.notify_denied")), denied, "{:?}", h.texts);
+            assert_eq!(h.shows(t!("settings.notify_note")), !denied);
+        }
     }
 
     #[test]
@@ -2815,6 +2985,7 @@ mod tests {
             alerts: vec![],
             window: vec2(1100.0, 700.0),
             fullscreen: false,
+            focused: false,
             text_colors: vec![],
             closing: false,
             home,

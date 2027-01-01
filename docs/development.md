@@ -18,6 +18,7 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/process.rs`: detects Claude Code and the working directory from the foreground process
 - `src/state.rs`: saves and restores tabs and sections
 - `src/update.rs`: downloads, verifies and installs new releases
+- `src/notify.rs`: decides when to notify about agents that need an answer, and shows the notifications of macOS
 - `src/i18n.rs`: text in the user's language, from `locales/*.toml`
 - `src/themes.rs`: color themes offered in the settings
 - `src/style.rs`: reads and edits the configuration file; `src/config.toml` is the template written on first use
@@ -53,6 +54,12 @@ cabostty reads the arguments of the PTY's foreground process group (`tcgetpgrp`)
 To resume sessions, it reads the session ID from `~/.claude/sessions/<pid>.json`. That file is not a documented interface, so treat every field as optional: if it changes, sessions are no longer resumed, the status and the agents outside cabostty are missing or incomplete in the list, and nothing else breaks.
 
 Agents outside cabostty come from all files in that directory. A file counts only if its process is Claude Code and did not start after the session. Processes in the terminals of our panes are left out. `claude attach` and `claude agents` have no session file: the session they show is found by the ID or name in the arguments, or by the terminal title, which is the name of the session opened from `claude agents`.
+
+## Notifications
+
+`notify.rs` uses the UserNotifications framework. It needs an app bundle, so `cargo run` and the tests show nothing; tests use `Center::fake`.
+
+macOS accepts the ad-hoc signature. It keeps the permission of the user by bundle ID, so an update does not ask again although the signature changes. It refuses apps in `/tmp` without asking. To try notifications, build with `scripts/bundle.sh`, give a copy its own `CFBundleIdentifier`, sign it again with `codesign --force --sign -` and open it from `~/Applications`. With the real ID, your answer also counts for the installed cabostty.
 
 ## Text and languages
 

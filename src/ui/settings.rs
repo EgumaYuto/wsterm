@@ -50,7 +50,8 @@ impl Settings {
 
     /// Fills the settings window. The terminal stays visible in its own window as a live preview.
     /// `editable` is false while the file has a mistake, so that saving cannot damage it.
-    pub fn show(&mut self, ui: &mut Ui, style: &mut Style, editable: bool) -> Response {
+    /// `denied` tells that the user does not allow notifications from cabostty in the settings of macOS.
+    pub fn show(&mut self, ui: &mut Ui, style: &mut Style, editable: bool, denied: bool) -> Response {
         let mut response = Response::default();
         let before = style.clone();
         let popup_open = egui::Popup::is_any_open(ui.ctx());
@@ -83,7 +84,7 @@ impl Settings {
                 ui.add_enabled_ui(editable, |ui| match self.page {
                     Page::Appearance => self.appearance(ui, style),
                     Page::Colors => colors(ui, &mut style.colors),
-                    Page::General => general(ui, style),
+                    Page::General => general(ui, style, denied),
                 });
             });
         });
@@ -173,7 +174,7 @@ fn colors(ui: &mut Ui, colors: &mut Colors) {
     });
 }
 
-fn general(ui: &mut Ui, style: &mut Style) {
+fn general(ui: &mut Ui, style: &mut Style, denied: bool) {
     let note = |ui: &mut Ui, text: &str| {
         ui.add(egui::Label::new(RichText::new(text).color(style.colors.muted)).wrap());
     };
@@ -189,6 +190,12 @@ fn general(ui: &mut Ui, style: &mut Style) {
     section(ui, "Claude Code");
     ui.checkbox(&mut style.claude.resume, t!("settings.resume"));
     note(ui, t!("settings.resume_note"));
+    ui.checkbox(&mut style.claude.notify, t!("settings.notify"));
+    if style.claude.notify && denied {
+        ui.add(egui::Label::new(RichText::new(t!("settings.notify_denied")).color(ui.visuals().error_fg_color)).wrap());
+    } else {
+        note(ui, t!("settings.notify_note"));
+    }
 
     section(ui, t!("settings.updates"));
     row(ui, t!("settings.version"), |ui| {
