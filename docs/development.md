@@ -73,6 +73,7 @@ To add a clip, write a function like `panes` in `src/app/clips.rs` and add it to
 ## Pitfalls
 
 - In `App::ui`, decide `focused` before drawing the sidebar. Otherwise the Enter that confirms a rename also reaches the terminal in the same frame.
+- Type a command into a new shell with `Session::run`, not `write`. It waits until the shell reads single keys, since the terminal shows earlier input twice. Send answers to terminal queries with `reply`, because the shell may need them to get ready.
 - Do not lock `term` inside an egui `ctx` closure. The PTY thread can request a repaint while holding that lock, which risks a deadlock.
 - To fake `claude` in tests, symlink a system binary instead of copying it. macOS kills copied system binaries.
 - To try the app without touching your saved tabs, set `HOME` to a temporary directory.
