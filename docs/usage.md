@@ -35,7 +35,9 @@ With nothing to restore, cabostty opens one tab in `~/.cabostty/ws`, creating th
 | Open a background session of Claude Code | Click it under "Agents" in the sidebar |
 | Split the current pane and open a terminal on its right | ⌘D |
 
-⌘T and ⌘D start in the working directory of the current terminal. The dialog for choosing a directory also starts there, and can create a new directory.
+⌘T and the `+` buttons open in `~/.cabostty/ws`, like the first tab, and create that directory if it is missing. To open new tabs in the working directory of the current terminal instead, change **New tabs open in** on the **General** page of the settings, or set `new_tab_directory = "current"` under `[general]`.
+
+⌘D always starts in the working directory of the current terminal. The dialog for choosing a directory also starts there, and can create a new directory.
 
 ![⌘T opens a terminal in a new tab, which adds a row of tabs above the terminal, and ⌘D splits it into two panes. ⌘\[ and a click then switch between the panes, and a line above the active one moves along.](media/panes.en.webp)
 
@@ -269,7 +271,7 @@ The settings have three pages:
 
 - **Appearance**: font, font size, line height, padding, sidebar width and background transparency (0% is opaque; the file stores it as `background_opacity`). The font applies to the terminal and to the rest of the main window, such as the sidebar, the title bar and the row of tabs. The font size and line height apply only to the terminal. The settings window always keeps its own font. The font list shows the monospaced fonts installed on your Mac.
 - **Colors**: pick one of the themes, or open **Customize colors** to set each color, including the 16 ANSI colors. The themes are [Catppuccin Mocha](https://catppuccin.com/) (the default), Tokyo Night, Dracula, Nord, Gruvbox Dark, One Dark, Solarized Dark, Solarized Light and Catppuccin Latte.
-- **General**: the language (English or Japanese), whether to resume Claude Code sessions, whether to notify you when an agent needs your answer, the current version and the switch for automatic updates.
+- **General**: the language (English or Japanese), where new tabs open, whether to resume Claude Code sessions, whether to notify you when an agent needs your answer, the current version and the switch for automatic updates.
 
 ![⌘, opens the settings over the terminal. Clicking a theme on the Colors page changes the colors of the terminal and of the settings at once.](media/theme.en.webp)
 
@@ -284,6 +286,7 @@ You can edit it by hand. cabostty checks it about every 0.7 seconds and applies 
 | Key | Default | Allowed values |
 |---|---|---|
 | `[general]` `language` | `"en"` | `"en"` or `"ja"` (Japanese) |
+| `[general]` `new_tab_directory` | `"workspace"` | `"workspace"` (`~/.cabostty/ws`) or `"current"` (the working directory of the current terminal). Where ⌘T and the `+` buttons open new tabs |
 | `[update]` `auto` | `true` | `true` or `false`. Takes effect the next time cabostty starts |
 | `[claude]` `resume` | `true` | `true` or `false`. Whether to resume Claude Code sessions when restoring tabs |
 | `[claude]` `notify` | `true` | `true` or `false`. Whether to show a notification when an agent starts to need your answer |

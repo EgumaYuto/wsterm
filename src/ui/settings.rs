@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 
 use crate::i18n::{Language, t};
-use crate::style::{self, Colors, Style};
+use crate::style::{self, Colors, NewTabDirectory, Style};
 use crate::terminal::fonts::SETTINGS_BOLD;
 use crate::themes::{THEMES, Theme};
 use crate::ui::title_bar::title_bar;
@@ -186,6 +186,22 @@ fn general(ui: &mut Ui, style: &mut Style, denied: bool) {
             }
         });
     });
+    let directory = &mut style.general.new_tab_directory;
+    let name = |d| match d {
+        NewTabDirectory::Workspace => "~/.cabostty/ws",
+        NewTabDirectory::Current => t!("settings.current_directory"),
+    };
+    row(ui, t!("settings.new_tab_directory"), |ui| {
+        egui::ComboBox::from_id_salt("new_tab_directory").width(190.0).selected_text(name(*directory)).show_ui(
+            ui,
+            |ui| {
+                for d in [NewTabDirectory::Workspace, NewTabDirectory::Current] {
+                    ui.selectable_value(directory, d, name(d));
+                }
+            },
+        );
+    });
+    note(ui, t!("settings.new_tab_directory_note"));
 
     section(ui, "Claude Code");
     ui.checkbox(&mut style.claude.resume, t!("settings.resume"));

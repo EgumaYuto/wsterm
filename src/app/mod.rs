@@ -18,13 +18,13 @@ use eframe::egui::{self, Ui};
 
 use self::command::{Command, Destination, Target};
 use self::config::Config;
-use self::restore::{Storage, first_dir};
+use self::restore::{Storage, workspace_dir};
 use self::updates::Updates;
 use crate::i18n::t;
 use crate::model::{Model, TermId};
 use crate::notify::{Agent, Center, Notifications};
 use crate::process::{self, ClaudeSession};
-use crate::style;
+use crate::style::{self, NewTabDirectory};
 use crate::terminal::colors;
 use crate::terminal::fonts::BOLD;
 use crate::terminal::session::{Session, Size};
@@ -46,7 +46,7 @@ const DIRECTORY_CHECK: Duration = Duration::from_millis(300);
 
 /// Files and directories outside the app that it uses. Tests use their own.
 struct Paths {
-    /// Holds the configuration, the saved state and the first tab. None if `HOME` is not set.
+    /// Holds the configuration, the saved state and the workspace directory. None if `HOME` is not set.
     home: Option<PathBuf>,
     claude: Option<PathBuf>,
     /// Program to run in the terminals. None for the login shell of the user.
@@ -126,7 +126,7 @@ impl App {
         if !app.model.tabs.is_empty() {
             return app;
         }
-        app.open_tab(ctx, app.paths.home.as_deref().map(first_dir), Destination::In(None));
+        app.open_tab(ctx, app.new_tab_dir(), Destination::In(None));
         app
     }
 
@@ -227,6 +227,16 @@ impl App {
         self.run(ctx, command);
         // The terminal gets the focus back.
         ctx.request_repaint();
+    }
+
+    /// Where a new tab opens if the user did not choose a directory.
+    fn new_tab_dir(&self) -> Option<PathBuf> {
+        let current = match self.config.style.general.new_tab_directory {
+            NewTabDirectory::Workspace => None,
+            NewTabDirectory::Current => self.active_cwd(),
+        };
+        // There is no current directory without a tab, or if macOS does not tell it.
+        current.or_else(|| self.paths.home.as_deref().map(workspace_dir))
     }
 
     fn active_cwd(&self) -> Option<PathBuf> {
@@ -421,7 +431,7 @@ impl App {
     fn run(&mut self, ctx: &egui::Context, command: Command) {
         match command {
             Command::Open(destination) => {
-                self.open_tab(ctx, self.active_cwd(), destination);
+                self.open_tab(ctx, self.new_tab_dir(), destination);
             }
             Command::OpenDirectory(destination) => self.open_directory(ctx, destination),
             Command::ChooseDirectory(destination) => self.choose_directory(ctx, destination),
@@ -722,7 +732,7 @@ mod tests {
             std::fs::write(dir.join(format!("{pid}.json")), format!("{{{session}}}")).unwrap();
         }
 
-        /// Where the first tab opens.
+        /// Where new tabs open by default, and the first one always.
         fn first_dir(&self) -> PathBuf {
             self.0.join(".cabostty/ws")
         }
@@ -1021,7 +1031,7 @@ mod tests {
         h.wait_for_shell();
         h.press(CMD, Key::T);
         assert_eq!((h.ids(), h.active()), (vec![vec![1], vec![2]], (1, 0)));
-        assert_eq!(h.app.model.active_pane().unwrap().cwd, Some(h.home.first_dir()), "opens in the same directory");
+        assert_eq!(h.app.model.active_pane().unwrap().cwd, Some(h.home.first_dir()));
 
         h.press(CMD, Key::Num1);
         let full = h.size(1).cols;
@@ -2430,6 +2440,91 @@ mod tests {
     }
 
     #[test]
+    fn new_tabs_open_in_the_configured_directory() {
+        let mut h = Harness::new("new-tab-dir");
+        h.new_section();
+        h.enter("work");
+        h.click_section_button("work", 1);
+        let first = h.app.model.active_term().unwrap();
+        h.press(CMD, Key::T);
+        h.app.model.focus(first);
+        h.wait_for_shell();
+        h.enter("cd /usr/share");
+        let (current, workspace) = (PathBuf::from("/usr/share"), h.home.first_dir());
+        h.wait("the directory changed", |app| app.active_cwd().as_ref() == Some(&current));
+
+        // Changes of the file apply to the next tab.
+        for (value, expected) in [("current", &current), ("workspace", &workspace)] {
+            h.home.configure(&format!("[general]\nnew_tab_directory = \"{value}\""));
+            h.poll();
+            assert_eq!(h.app.config.error, None);
+            type Open = fn(&mut Harness);
+            let ways: [(&str, Open); 4] = [
+                ("the shortcut", |h| h.press(CMD, Key::T)),
+                ("the sidebar", |h| {
+                    let plus = h.row("+");
+                    h.click(plus);
+                }),
+                ("the section", |h| h.click_section_button("work", 1)),
+                ("the row of tabs", |h| {
+                    let plus = h.bar_plus(2);
+                    h.click(plus);
+                }),
+            ];
+            for (way, open) in ways {
+                let tabs = h.ids().len();
+                open(&mut h);
+                assert_eq!((h.ids().len(), h.active_dir()), (tabs + 1, &**expected), "{value}: {way}");
+                // The shell really starts there.
+                h.wait("the shell started", |app| app.active_cwd().as_ref() == Some(expected));
+                h.press(CMD, Key::W);
+                h.app.model.focus(first);
+                h.frame(vec![]);
+            }
+            h.press(CMD, Key::D);
+            assert_eq!(h.active_dir(), current, "{value}: ⌘D");
+            h.press(CMD, Key::W);
+            h.app.model.focus(first);
+            let started = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let start = started.clone();
+            h.app.directory_dialog = Box::new(move |dir| {
+                *start.borrow_mut() = dir;
+                None
+            });
+            h.app.run(&h.ctx.clone(), Command::ChooseDirectory(Destination::WithActive));
+            assert_eq!(started.borrow().as_ref(), Some(&current), "{value}: the dialog");
+        }
+
+        // A mistake is shown and changes nothing.
+        h.home.configure("[general]\nnew_tab_directory = \"elsewhere\"");
+        h.poll();
+        assert!(h.app.config.error.as_ref().is_some_and(|e| e.contains("elsewhere")), "{:?}", h.app.config.error);
+        h.press(CMD, Key::T);
+        assert_eq!(h.active_dir(), workspace);
+    }
+
+    #[test]
+    fn the_workspace_is_created_again() {
+        let home = Home::new("workspace");
+        home.configure("[general]\nnew_tab_directory = \"current\"");
+        let mut h = Harness::start(home);
+        let workspace = h.home.first_dir();
+        assert_eq!(h.active_dir(), workspace, "nothing is open at the start");
+        h.home.configure("");
+        h.poll();
+        std::fs::remove_dir(&workspace).unwrap();
+        h.press(CMD, Key::T);
+        assert!(workspace.is_dir());
+        assert_eq!(h.active_dir(), workspace);
+
+        // A file is in the way.
+        std::fs::remove_dir(&workspace).unwrap();
+        std::fs::write(&workspace, "").unwrap();
+        h.press(CMD, Key::T);
+        assert_eq!(h.active_dir(), h.home.0);
+    }
+
+    #[test]
     fn restores_sections() {
         let mut h = Harness::new("restore-sections");
         h.new_section();
@@ -3603,7 +3698,7 @@ mod tests {
             let dir = Some(PathBuf::from("/usr/share"));
             h.wait("the directory changed", |app| app.active_cwd() == dir);
             open(&mut h);
-            assert_eq!(h.app.model.active_pane().unwrap().cwd, dir, "opens in the same directory");
+            assert_eq!(h.app.model.active_pane().unwrap().cwd, Some(h.home.first_dir()));
             let result = (h.tree(), h.active());
             h.check_input();
             result
