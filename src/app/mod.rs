@@ -3212,11 +3212,13 @@ mod tests {
             self.app.model.tabs[self.app.model.active].label()
         }
 
-        /// Runs a command, to see that the active terminal gets the keyboard input.
+        /// Runs a command, to see that the active terminal gets the keyboard input. The last frame shows its output.
         fn check_input(&mut self) {
             self.wait_for_shell();
             self.enter("echo typed-$((40+2))");
             self.wait("the terminal gets input", |app| screen(app).contains("typed-42"));
+            // The output can arrive after the frame that `wait` drew.
+            self.frame(vec![]);
         }
     }
 
