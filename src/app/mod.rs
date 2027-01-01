@@ -25,6 +25,7 @@ use crate::model::{Model, TermId};
 use crate::process::{self, ClaudeSession};
 use crate::style;
 use crate::terminal::colors;
+use crate::terminal::fonts::BOLD;
 use crate::terminal::session::{Session, Size};
 use crate::terminal::view::TermView;
 use crate::ui::notices::Notices;
@@ -456,7 +457,7 @@ impl App {
         self.cancel_stale_rename(ui.ctx());
         let title = self.model.tabs.get(self.model.active).map_or_else(String::new, |tab| tab.label().to_owned());
         let fill = ui.visuals().panel_fill;
-        title_bar(ui, &title, fill, self.config.style.colors.muted, |ui| self.update_button(ui));
+        title_bar(ui, &title, BOLD, fill, self.config.style.colors.muted, |ui| self.update_button(ui));
         if let Err(e) = self.config.settings_window(&ui.ctx().clone(), self.paths.home.as_deref()) {
             self.error = Some(e);
         }
@@ -601,6 +602,8 @@ mod tests {
         time: f64,
         /// Texts drawn in the last frame.
         texts: Vec<(String, Rect)>,
+        /// Texts of the last frame that are cut off at the top or bottom.
+        cut_off: Vec<String>,
         /// Centers of the × buttons drawn in the last frame.
         crosses: Vec<Pos2>,
         /// Filled rectangles drawn in the last frame.
@@ -631,6 +634,7 @@ mod tests {
                 ctx,
                 time: 0.0,
                 texts: vec![],
+                cut_off: vec![],
                 crosses: vec![],
                 fills: vec![],
                 hints: vec![],
@@ -663,6 +667,7 @@ mod tests {
             let close = egui::ViewportCommand::Close;
             self.closing = output.viewport_output[&egui::ViewportId::ROOT].commands.contains(&close);
             self.texts.clear();
+            self.cut_off.clear();
             self.crosses.clear();
             self.fills.clear();
             self.hints.clear();
@@ -678,7 +683,12 @@ mod tests {
                             };
                             self.text_colors.push((text.galley.text().to_owned(), color));
                         }
-                        self.texts.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
+                        let ink = text.visual_bounding_rect();
+                        let clip = clipped.clip_rect;
+                        if ink.top() < clip.top() || ink.bottom() > clip.bottom() {
+                            self.cut_off.push(text.galley.text().to_owned());
+                        }
+                        self.texts.push((text.galley.text().to_owned(), ink));
                     }
                     Shape::Rect(shape) if shape.fill != egui::Color32::TRANSPARENT => self.fills.push(shape.rect),
                     Shape::Rect(shape) if shape.stroke.color == accent => self.hints.push(shape.rect),
@@ -2624,6 +2634,7 @@ mod tests {
             ctx,
             time: 0.0,
             texts: vec![],
+            cut_off: vec![],
             crosses: vec![],
             fills: vec![],
             hints: vec![],
@@ -2662,6 +2673,111 @@ mod tests {
         h.home.configure("[font]\nfamily = \"Menlo\"");
         h.poll();
         assert_eq!(h.app.config.error, None);
+    }
+
+    /// Mixes Latin and Japanese text, and has parts that go far up and down.
+    const MIXED: &str = "Ågjy 日本語";
+
+    impl Harness {
+        fn set_font(&mut self, family: &str) {
+            self.home.configure(&format!("[font]\nfamily = \"{family}\""));
+            self.poll();
+            self.frame(vec![]);
+        }
+
+        /// Sizes of this text wherever the last frame drew it, from top to bottom.
+        fn text_sizes(&self, text: &str) -> Vec<egui::Vec2> {
+            let mut rects: Vec<_> = self.texts.iter().filter(|(t, _)| t == text).map(|(_, rect)| *rect).collect();
+            rects.sort_by(|a, b| a.top().total_cmp(&b.top()));
+            rects.iter().map(Rect::size).collect()
+        }
+    }
+
+    #[test]
+    fn all_of_the_main_window_uses_the_font_and_the_settings_do_not() {
+        let mut h = Harness::new("font-parts");
+        h.rename(MIXED);
+        h.update_ready(Path::new("/nonexistent/cabostty.app"));
+        h.app.error = Some("An error".into());
+        h.press(CMD, Key::Comma);
+        // The first frames only measure the window.
+        (0..3).for_each(|_| h.frame(vec![]));
+        let update = t!("update.ready", version = "9.9.9");
+        // The name is in the title bar and in the sidebar.
+        let main = [MIXED, t!("sidebar.tabs"), &update, "An error"];
+        let settings = [t!("settings.title"), t!("settings.appearance"), t!("settings.size"), t!("settings.reset")];
+        let sizes = |h: &Harness, texts: &[&str]| texts.iter().map(|text| h.text_sizes(text)).collect::<Vec<_>>();
+        let (main_menlo, settings_menlo) = (sizes(&h, &main), sizes(&h, &settings));
+        assert_eq!(main_menlo.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1, 1, 1], "{:?}", h.texts);
+        assert!(settings_menlo.iter().all(|sizes| sizes.len() == 1), "{:?}", h.texts);
+
+        // No other font is as narrow, so every text changes.
+        h.set_font("Arial Narrow");
+        assert_eq!(h.app.config.error, None);
+        for ((text, menlo), now) in main.iter().zip(&main_menlo).zip(sizes(&h, &main)) {
+            assert_eq!(now.len(), menlo.len(), "{text}");
+            assert!(now.iter().zip(menlo).all(|(now, menlo)| now.x < menlo.x), "{text}: {now:?}, {menlo:?}");
+        }
+        assert_eq!(sizes(&h, &settings), settings_menlo);
+
+        h.set_font("No Such Font");
+        assert!(h.app.config.error.is_some());
+        // The error about the font moves things, but changes no size.
+        assert_eq!((sizes(&h, &main), sizes(&h, &settings)), (main_menlo, settings_menlo));
+    }
+
+    #[test]
+    fn zooming_changes_only_the_terminal() {
+        let mut h = Harness::new("font-zoom");
+        h.rename(MIXED);
+        h.frame(vec![]);
+        let (sizes, cell) = (h.text_sizes(MIXED), h.size(1));
+        assert_eq!(sizes.len(), 2);
+        for (key, larger) in [(Key::Plus, true), (Key::Minus, false)] {
+            (0..6).for_each(|_| h.press(CMD, key));
+            h.frame(vec![]);
+            if larger {
+                assert!(h.size(1).cell_h > cell.cell_h);
+            }
+            assert_eq!(h.text_sizes(MIXED), sizes);
+        }
+    }
+
+    #[test]
+    fn names_fit_their_rows_in_any_font() {
+        const PANE: &str = "Ågjy ペイン";
+        let mut h = Harness::with_panes("font-rows");
+        h.rename(MIXED);
+        let pane = h.app.model.active_term().unwrap();
+        h.set_title(pane, PANE);
+        for family in ["Menlo", "Courier New", "Monaco", "Andale Mono", "PT Mono", "Arial Narrow"] {
+            h.set_font(family);
+            assert_eq!(h.app.config.error, None);
+            for c in MIXED.chars().chain("▶📂…".chars()).filter(|c| *c != ' ') {
+                // The app adds the emoji of macOS only in a real window.
+                let known = h.ctx.fonts_mut(|f| f.has_glyph(&egui::FontId::monospace(13.0), c));
+                assert!(known || c == '📂', "{c} in {family}");
+            }
+            for name in [MIXED, PANE] {
+                let row = h.row(name);
+                h.frame(vec![Event::PointerMoved(row)]);
+                // The row lights up, and is the smallest rectangle there.
+                let fills = h.fills.iter().filter(|fill| fill.contains(row));
+                let fill = *fills.min_by(|a, b| a.area().total_cmp(&b.area())).unwrap();
+                let text = h.texts.iter().find(|(text, rect)| text == name && rect.center() == row).unwrap().1;
+                assert!(fill.contains_rect(text), "{name} in {family}: {fill:?} {text:?}");
+                assert!((fill.center().y - text.center().y).abs() < 2.5, "{name} in {family}: {fill:?} {text:?}");
+            }
+            assert_eq!(h.cut_off, Vec::<String>::new(), "{family}");
+
+            h.press(CMD, Key::R);
+            h.frame(vec![]);
+            h.frame(vec![]);
+            assert!(h.app.rename.is_some() && h.text_sizes(MIXED).len() == 2, "{family}: {:?}", h.texts);
+            assert_eq!(h.cut_off, Vec::<String>::new(), "{family}");
+            h.press(Modifiers::NONE, Key::Escape);
+            h.frame(vec![]);
+        }
     }
 
     #[test]

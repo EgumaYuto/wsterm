@@ -7,6 +7,7 @@ use eframe::egui::{Align2, Color32, FontFamily, FontId, Rect, Stroke, StrokeKind
 use unicode_width::UnicodeWidthChar;
 
 use super::colors::{indexed, resolve};
+use super::fonts::BOLD;
 use super::session::Session;
 use super::view::TermView;
 use crate::style;
@@ -40,7 +41,7 @@ impl TermView {
     ) -> Rect {
         let painter = ui.painter_at(outer);
         let regular = FontId::monospace(font_size);
-        let bold = FontId::new(font_size, FontFamily::Name("bold".into()));
+        let bold = FontId::new(font_size, FontFamily::Name(BOLD.into()));
         // Keep text vertically centered whatever the line height.
         let text_y = (cell.y - ui.ctx().fonts_mut(|f| f.row_height(&regular))) / 2.0;
 

@@ -14,8 +14,9 @@
 #resume = true
 
 [font]
-# Any installed font family. Use a monospaced one.
+# Any installed font family, for the whole main window. Use a monospaced one.
 #family = "Menlo"
+# Size in the terminal, 8 to 32.
 #size = 13.0
 # Multiplier for the height of each line (0.8 to 2.0).
 # Values above 1.0 leave gaps in vertical box-drawing lines.

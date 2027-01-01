@@ -3,12 +3,11 @@
 use eframe::egui::{self, Color32, FontId, RichText, Sense, Ui, vec2};
 
 use crate::style::Colors;
-use crate::terminal::fonts::UI_BOLD;
 use crate::ui::theme::text_on;
 
 /// Paints the title bar, because macOS leaves it unpainted in windows of a transparent app.
-/// The window needs a full-size content view. `right` adds controls at the right end.
-pub fn title_bar(ui: &mut Ui, title: &str, fill: Color32, text: Color32, right: impl FnOnce(&mut Ui)) {
+/// The window needs a full-size content view. `font` is the family of the title. `right` adds controls at the right end.
+pub fn title_bar(ui: &mut Ui, title: &str, font: &str, fill: Color32, text: Color32, right: impl FnOnce(&mut Ui)) {
     /// Height of the macOS title bar.
     const HEIGHT: f32 = 28.0;
     if ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
@@ -23,12 +22,15 @@ pub fn title_bar(ui: &mut Ui, title: &str, fill: Color32, text: Color32, right: 
         } else if response.drag_started() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
-        // Leave the same room on both sides for the window buttons and `right`, to keep the title centered.
-        let font = FontId::new(13.0, egui::FontFamily::Name(UI_BOLD.into()));
-        let title = RichText::new(title).font(font).color(text);
-        ui.put(rect.shrink2(vec2(160.0, 0.0)), egui::Label::new(title).truncate().selectable(false));
         let layout = egui::Layout::right_to_left(egui::Align::Center);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(10.0, 0.0))).layout(layout), right);
+        let controls = egui::UiBuilder::new().max_rect(rect.shrink2(vec2(10.0, 0.0))).layout(layout);
+        let controls = ui.scope_builder(controls, right).response.rect;
+        // Leave the same room on both sides for the window buttons and `right`, to keep the title centered.
+        // It changes only for a font so wide that the controls need more.
+        let room = (rect.right() - controls.left() + 10.0).max(160.0);
+        let font = FontId::new(13.0, egui::FontFamily::Name(font.into()));
+        let title = RichText::new(title).font(font).color(text);
+        ui.put(rect.shrink2(vec2(room, 0.0)), egui::Label::new(title).truncate().selectable(false));
     });
 }
 
@@ -73,35 +75,40 @@ pub fn update_button(ui: &mut Ui, button: UpdateButton, colors: &Colors) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::fonts::install_fonts;
+    use crate::terminal::fonts::{BOLD, install_fonts, use_configured_font};
     use eframe::egui::{Pos2, Rect, Shape};
 
     #[test]
     fn a_long_title_stays_centered_beside_the_update_button() {
-        let ctx = egui::Context::default();
-        install_fonts(&ctx, "Menlo").unwrap();
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 400.0));
         let colors = Colors::default();
         let title = "title ".repeat(100);
-        for label in ["Update to 99.99.99", "99.99.99 に更新"] {
-            let mut button_rect = Rect::NOTHING;
-            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-            let mut output = ctx.run_ui(input, |ui| {
-                title_bar(ui, &title, colors.sidebar, colors.muted, |ui| {
-                    let button = UpdateButton::Button { label: label.into(), hint: String::new(), ready: true };
-                    update_button(ui, button, &colors);
-                    button_rect = ui.min_rect();
+        // The last label needs more room than any real one, like a very wide font.
+        let labels = ["Update to 99.99.99", "99.99.99 に更新", "Update to 99.99.99 and restart"];
+        for family in ["Menlo", "Courier New", "Arial"] {
+            let ctx = egui::Context::default();
+            install_fonts(&ctx, family).unwrap();
+            use_configured_font(&ctx);
+            for label in labels {
+                let mut button_rect = Rect::NOTHING;
+                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| {
+                    title_bar(ui, &title, BOLD, colors.sidebar, colors.muted, |ui| {
+                        let button = UpdateButton::Button { label: label.into(), hint: String::new(), ready: true };
+                        update_button(ui, button, &colors);
+                        button_rect = ui.min_rect();
+                    });
                 });
-            });
-            output.textures_delta.clear();
-            let texts = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
-                Shape::Text(text) => Some((text.galley.text(), text.visual_bounding_rect())),
-                _ => None,
-            });
-            let (_, title_rect) = texts.into_iter().find(|(text, _)| *text == title).unwrap();
-            assert!((title_rect.center().x - screen.center().x).abs() < 5.0, "{label}: {title_rect:?}");
-            assert!(button_rect.width() > 50.0 && screen.contains_rect(button_rect), "{label}: {button_rect:?}");
-            assert!(title_rect.right() < button_rect.left(), "{label}: {title_rect:?} {button_rect:?}");
+                output.textures_delta.clear();
+                let title_rect = output.shapes.iter().find_map(|clipped| match &clipped.shape {
+                    Shape::Text(text) if text.galley.text() == title => Some(text.visual_bounding_rect()),
+                    _ => None,
+                });
+                let (title_rect, what) = (title_rect.unwrap(), format!("{label} in {family}"));
+                assert!((title_rect.center().x - screen.center().x).abs() < 5.0, "{what}: {title_rect:?}");
+                assert!(button_rect.width() > 50.0 && screen.contains_rect(button_rect), "{what}: {button_rect:?}");
+                assert!(title_rect.right() < button_rect.left(), "{what}: {title_rect:?} {button_rect:?}");
+            }
         }
     }
 }

@@ -32,6 +32,7 @@ impl Config {
     pub fn new(ctx: &egui::Context, home: Option<&Path>) -> Self {
         let mut config =
             Self { style: Style::default(), text: None, error: None, valid: true, settings: None, unsaved: false };
+        fonts::use_configured_font(ctx);
         config.apply(ctx, Style::default(), true);
         config.reload(ctx, home);
         config
@@ -100,8 +101,9 @@ impl Config {
             .with_min_inner_size(settings::SIZE)
             .with_minimize_button(false)
             .with_maximize_button(false);
-        let response =
-            ctx.show_viewport_immediate(settings_id(), window, |ui, _| settings.show(ui, &mut style, self.valid));
+        let response = fonts::with_settings_font(ctx, || {
+            ctx.show_viewport_immediate(settings_id(), window, |ui, _| settings.show(ui, &mut style, self.valid))
+        });
         if response.changed {
             let font_changed = style.font.family != self.style.font.family;
             self.apply(ctx, style, font_changed);
