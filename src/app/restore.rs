@@ -48,7 +48,7 @@ impl App {
             State::default()
         });
         self.zoom = state.zoom;
-        self.model.others_collapsed = state.others_collapsed;
+        self.model.agents_collapsed = state.agents_collapsed;
         let sections: Vec<SectionId> = state
             .sections
             .iter()

@@ -233,7 +233,7 @@ impl App {
             Target::Tab(id) => {
                 self.model.expand_to(self.model.tabs.iter().find(|t| t.id == id).and_then(|t| t.section));
             }
-            Target::Pane(_) => {}
+            Target::Pane(_) => self.model.agents_collapsed = false,
         }
         let text = match target {
             Target::Section(id) => self.model.section(id).map(|s| s.name.clone()),
@@ -248,7 +248,7 @@ impl App {
         let Some(rename) = &self.rename else { return };
         let shown = match rename.target() {
             Target::Section(_) | Target::Tab(_) => self.exists(rename.target()),
-            Target::Pane(id) => self.model.agents().any(|(_, pane)| pane.id == id),
+            Target::Pane(id) => !self.model.agents_collapsed && self.model.agents().any(|(_, pane)| pane.id == id),
         };
         if !shown {
             self.rename = None;
@@ -326,7 +326,14 @@ impl App {
         let others = running.iter().filter(|s| {
             !shown.contains(&s.pid) && !s.id.as_ref().is_some_and(|id| ids.contains(id)) && !in_pane(s.pid)
         });
-        self.model.others = others.map(|s| s.describe()).collect();
+        let mut others: Vec<_> = others.map(|s| s.describe()).collect();
+        // A pane keeps its agent while its process cannot be read, and then `shown` lacks the session.
+        let listed = |job: &str| {
+            let mut panes = self.model.agents().filter_map(|(_, pane)| pane.attached.as_ref());
+            panes.any(|attached| attached.job.as_deref() == Some(job))
+        };
+        others.retain(|agent| !agent.job.as_deref().is_some_and(listed));
+        self.model.others = others;
     }
 
     /// The one place that runs commands.
@@ -377,7 +384,7 @@ impl App {
             Command::Attach(job) => self.attach(ctx, &job),
             Command::CycleTab(step) => self.model.cycle(step),
             Command::CyclePane(step) => self.model.cycle_pane(step),
-            Command::ToggleOthers => self.model.others_collapsed = !self.model.others_collapsed,
+            Command::ToggleAgents => self.model.agents_collapsed = !self.model.agents_collapsed,
             Command::SetWidths(widths) => {
                 for (id, width) in widths {
                     if let Some(pane) = self.model.pane_mut(id) {
@@ -601,6 +608,8 @@ mod tests {
         /// Lines and outlines in the accent color drawn in the sidebar in the last frame, such as where a dragged
         /// row will go.
         hints: Vec<Rect>,
+        /// Colors of the texts drawn in the last frame.
+        text_colors: Vec<(String, egui::Color32)>,
         /// The app asked to close the window in the last frame.
         closing: bool,
         // Dropped last, after the shells.
@@ -625,6 +634,7 @@ mod tests {
                 crosses: vec![],
                 fills: vec![],
                 hints: vec![],
+                text_colors: vec![],
                 closing: false,
                 home,
             };
@@ -656,10 +666,18 @@ mod tests {
             self.crosses.clear();
             self.fills.clear();
             self.hints.clear();
+            self.text_colors.clear();
             let accent = self.app.config.style.colors.accent;
             for clipped in output.shapes {
                 match clipped.shape {
                     Shape::Text(text) => {
+                        if let Some(section) = text.galley.job.sections.first() {
+                            let color = match section.format.color {
+                                egui::Color32::PLACEHOLDER => text.fallback_color,
+                                color => color,
+                            };
+                            self.text_colors.push((text.galley.text().to_owned(), color));
+                        }
                         self.texts.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
                     }
                     Shape::Rect(shape) if shape.fill != egui::Color32::TRANSPARENT => self.fills.push(shape.rect),
@@ -1057,7 +1075,12 @@ mod tests {
                     let row = if last { rows.next_back() } else { rows.next() };
                     row.unwrap_or_else(|| panic!("{text} is not in {:?}", h.texts)).1.top()
                 };
-                let rows = [y("split", false), y("Claude", false), y(t!("sidebar.agents"), false), y("split", true)];
+                let rows = [
+                    y("split", false),
+                    y("Claude", false),
+                    y(&t!("sidebar.agents", count = 1), false),
+                    y("split", true),
+                ];
                 assert!(rows.is_sorted_by(|a, b| a < b), "{rows:?}");
 
                 h.app.sessions[&2].write(b"\x03".to_vec());
@@ -1120,7 +1143,7 @@ mod tests {
         let mut h = Harness::new("others");
         h.poll();
         assert_eq!(h.others(), [""; 0], "there is no directory");
-        let heading = |count: usize| t!("sidebar.other_agents", count = count);
+        let heading = |count: usize| t!("sidebar.agents", count = count);
         assert!(!h.shows(&heading(0)));
 
         let first =
@@ -1162,6 +1185,166 @@ mod tests {
         h.poll();
         assert_eq!(h.others(), [""; 0]);
         assert!(!h.shows(&heading(2)) && !h.shows(&heading(0)), "nothing is left to list");
+    }
+
+    impl Harness {
+        /// The names in the list of agents, from top to bottom. Empty while it is collapsed.
+        fn listed(&mut self) -> Vec<String> {
+            self.frame(vec![Event::PointerMoved(pos2(800.0, 400.0))]);
+            let heading = self.row(&self.agents_heading());
+            let (left, right) = (16.0, self.app.config.style.layout.sidebar_width);
+            let below = self.texts.iter().filter(|(_, r)| r.top() > heading.y + 9.0 && r.right() < right);
+            let mut below: Vec<_> = below.filter(|(_, r)| r.left() > left).collect();
+            below.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+            // Each name stands above its details, which are smaller.
+            let details = [t!("agent.working"), t!("agent.waiting"), t!("agent.idle"), t!("agent.terminal")];
+            let names = below.into_iter().map(|(text, _)| text.clone());
+            names.filter(|text| !details.iter().any(|d| text.starts_with(*d))).collect()
+        }
+
+        fn agents_heading(&self) -> String {
+            let model = &self.app.model;
+            t!("sidebar.agents", count = model.agents().count() + model.others.len())
+        }
+
+        fn heading_color(&mut self) -> egui::Color32 {
+            self.frame(vec![]);
+            let heading = self.agents_heading();
+            self.text_colors.iter().find(|(text, _)| *text == heading).expect("the heading shows").1
+        }
+
+        fn toggle_agents(&mut self) {
+            let heading = self.row(&self.agents_heading());
+            self.click(heading);
+            self.frame(vec![]);
+        }
+
+        /// Gives Claude Code in the active pane a session with this status.
+        fn set_own_status(&mut self, status: &str) {
+            let id = self.app.model.active_term().unwrap();
+            let pid = self.app.sessions[&id].foreground_pid().unwrap();
+            let session = r#""sessionId":"ed5aef47-9f7a-41b7-b774-429fb6d361e3","kind":"interactive""#;
+            self.write_session(pid, &format!(r#"{session},"status":"{status}""#));
+            self.poll();
+        }
+    }
+
+    #[test]
+    fn all_agents_are_in_one_list() {
+        let mut h = Harness::new("one-list");
+        h.rename("tab");
+        h.run_claude();
+        h.press(SHIFT_CMD, Key::R);
+        h.enter("own");
+        h.set_own_status("idle");
+        h.frame(vec![]);
+        assert!(h.shows(&t!("sidebar.agents", count = 1)), "only one of ours: {:?}", h.texts);
+        assert_eq!(h.listed(), ["own"]);
+
+        // One that needs an answer does not move up.
+        let first = Outside::new(&h, r#""name":"first","status":"idle","startedAt":99999999999998"#);
+        let second = Outside::new(&h, r#""name":"second","status":"waiting","startedAt":99999999999999"#);
+        h.poll();
+        assert_eq!(h.listed(), ["own", "first", "second"]);
+        assert!(h.shows(&t!("sidebar.agents", count = 3)), "{:?}", h.texts);
+
+        h.toggle_agents();
+        assert_eq!(h.listed(), [""; 0]);
+        assert!(h.shows(&t!("sidebar.agents", count = 3)));
+        let below_tab = format!("own · {}", t!("agent.idle"));
+        assert!(h.shows(&below_tab), "it still shows below its tab: {:?}", h.texts);
+
+        drop((first, second));
+        h.poll();
+        h.frame(vec![]);
+        assert!(h.shows(&t!("sidebar.agents", count = 1)));
+        h.kill();
+        h.wait("claude stopped", |app| app.model.agents().next().is_none());
+        h.frame(vec![]);
+        assert!(!h.texts.iter().any(|(text, _)| text.starts_with("Agents")), "{:?}", h.texts);
+    }
+
+    #[test]
+    fn the_collapsed_heading_tells_that_an_agent_needs_an_answer() {
+        let mut h = Harness::new("agents-alert");
+        h.run_claude();
+        h.set_own_status("idle");
+        let outside = |status: &str| format!(r#""name":"outside","status":"{status}","startedAt":99999999999999"#);
+        let other = Outside::new(&h, &outside("busy"));
+        h.poll();
+        let (accent, muted) = (h.app.config.style.colors.accent, h.app.config.style.colors.muted);
+        h.toggle_agents();
+        // Also while the pointer is still on the heading.
+        h.set_own_status("waiting");
+        assert_eq!(h.heading_color(), accent, "one of ours");
+        h.frame(vec![Event::PointerMoved(pos2(800.0, 400.0))]);
+        assert_eq!(h.heading_color(), accent);
+        h.set_own_status("busy");
+        assert_eq!(h.heading_color(), muted);
+        h.write_session(other.pid(), &outside("waiting"));
+        h.poll();
+        assert_eq!(h.heading_color(), accent, "one outside");
+
+        h.toggle_agents();
+        h.frame(vec![Event::PointerMoved(pos2(800.0, 400.0))]);
+        assert_eq!(h.heading_color(), muted, "the list shows which one");
+        h.toggle_agents();
+        h.write_session(other.pid(), &outside("idle"));
+        h.poll();
+        h.frame(vec![Event::PointerMoved(pos2(800.0, 400.0))]);
+        assert_eq!(h.heading_color(), muted);
+    }
+
+    #[test]
+    fn renaming_an_agent_expands_the_list() {
+        let mut h = Harness::new("agents-rename");
+        h.run_claude();
+        h.toggle_agents();
+        assert!(h.app.model.agents_collapsed);
+        h.press(SHIFT_CMD, Key::R);
+        assert!(!h.app.model.agents_collapsed && h.app.rename.is_some());
+        h.frame(vec![Event::Text("typed".into())]);
+        h.press(Modifiers::NONE, Key::Enter);
+        assert!(h.app.rename.is_none());
+        assert_eq!(h.app.model.active_pane().unwrap().agent_name.as_deref(), Some("typed"), "the field had the focus");
+    }
+
+    #[test]
+    fn collapsing_the_list_ends_the_rename() {
+        let mut h = Harness::new("agents-rename-collapse");
+        h.run_claude();
+        h.press(SHIFT_CMD, Key::R);
+        h.frame(vec![Event::Text("typed".into())]);
+        h.toggle_agents();
+        assert!(h.app.model.agents_collapsed && h.app.rename.is_none());
+        assert_eq!(h.app.model.active_pane().unwrap().agent_name.as_deref(), Some("typed"), "as for other clicks");
+
+        // Also without a click that takes the focus from the field.
+        h.press(SHIFT_CMD, Key::R);
+        h.frame(vec![Event::Text("lost".into())]);
+        h.app.run(&h.ctx.clone(), Command::ToggleAgents);
+        h.frame(vec![]);
+        assert!(h.app.model.agents_collapsed && h.app.rename.is_none());
+        h.kill();
+        h.wait("claude stopped", |app| app.model.agents().next().is_none());
+        h.enter("echo typed-$((40+2))");
+        h.wait("the terminal gets input", |app| screen(app).contains("typed-42"));
+        h.press(CMD, Key::T);
+        assert_eq!(h.ids(), [[1], [2]], "the shortcuts work");
+    }
+
+    #[test]
+    fn an_update_shows_the_list_of_someone_who_collapsed_the_other_agents() {
+        let state = r#"{"workspaces":[{"name":"a","tabs":[{}]},{"name":"b","tabs":[{}],"section":0}],
+            "sections":[{"name":"work","collapsed":true}],"active":1,"zoom":2.0,"others_collapsed":true}"#;
+        let mut h = start_with("others-collapsed", state);
+        assert_eq!(h.app.error, None);
+        assert!(!h.app.model.agents_collapsed);
+        assert_eq!((h.tree(), h.app.zoom), (vec!["work".into(), " 2".into(), "1".into()], 2.0));
+        assert!(h.app.model.sections[0].collapsed);
+        let _other = Outside::new(&h, r#""name":"outside""#);
+        h.poll();
+        assert_eq!(h.listed(), ["outside"]);
     }
 
     #[test]
@@ -1253,6 +1436,11 @@ mod tests {
         let pane = h.app.model.active_pane().unwrap();
         assert_eq!((pane.agent_label(), pane.status), ("Review", Some(crate::model::Status::Waiting)));
         assert_eq!((pane.session.as_deref(), pane.cwd.as_ref()), (None, Some(&cwd)));
+        assert_eq!(h.listed(), ["Review"]);
+        // The process in the pane cannot be read for a moment.
+        let running = process::sessions_in(&h.home.0.join(".claude"));
+        h.app.find_other_agents(&running, &[], &[]);
+        assert_eq!(h.listed(), ["Review"]);
         assert!(h.shows("Review") && h.shows(&format!("Review · {}", t!("agent.waiting"))), "{:?}", h.texts);
 
         // The list can be older than the pane.
@@ -1321,6 +1509,34 @@ mod tests {
         h.click_again(row);
         assert_eq!(h.ids(), [[1], [2]]);
         assert_eq!(h.app.model.attached_to("cccc3333"), Some(2));
+    }
+
+    #[test]
+    fn a_double_click_on_a_background_session_leaves_our_agents_alone() {
+        let mut h = Harness::new("attach-double-own");
+        fake_claude(&h.home, "sleep 600\n:\n");
+        h.run_claude();
+        h.press(CMD, Key::D);
+        h.wait_for_shell();
+        let _session = Outside::new(&h, r#""jobId":"aaaa1111","name":"Review","kind":"bg""#);
+        h.poll();
+        // On the heading and on our agent, wherever the list has moved to.
+        for on_heading in [false, true] {
+            let row = h.row("Review");
+            h.click(row);
+            h.frame(vec![]);
+            let attached = h.app.model.attached_to("aaaa1111");
+            assert_eq!(h.app.model.active_term(), attached);
+            let heading = h.row(&h.agents_heading());
+            let under = if on_heading { heading } else { heading + vec2(0.0, 30.0) };
+            h.click_again(under);
+            assert_eq!(h.app.model.active_term(), attached);
+            assert!(h.app.rename.is_none() && !h.app.model.agents_collapsed);
+            // Later clicks work.
+            h.click(under);
+            assert_eq!(h.app.model.agents_collapsed, on_heading);
+            assert_eq!(h.app.model.active_term(), if on_heading { attached } else { Some(1) });
+        }
     }
 
     #[test]
@@ -2411,6 +2627,7 @@ mod tests {
             crosses: vec![],
             fills: vec![],
             hints: vec![],
+            text_colors: vec![],
             closing: false,
             home,
         };

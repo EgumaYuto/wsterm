@@ -20,8 +20,7 @@ open_file = "cannot open {path}"
 
 [sidebar]
 tabs = "Tabs"
-agents = "Agents"
-other_agents = "Other agents ({count})"
+agents = "Agents ({count})"
 close_tab = "Close the tab"
 new_terminal = "New terminal (⌘T)"
 open_directory = "Open a directory (⌘O)"
