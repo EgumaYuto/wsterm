@@ -132,6 +132,11 @@ impl Tab {
     pub fn label(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.auto_name)
     }
+
+    /// Name of the agent in one of the panes, in lists that do not show the tab.
+    pub fn agent_name<'a>(&'a self, pane: &'a Pane) -> &'a str {
+        pane.own_name().unwrap_or(self.label())
+    }
 }
 
 /// A named group of tabs and other sections.

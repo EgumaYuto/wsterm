@@ -141,6 +141,13 @@ Click a background session to open it. cabostty opens a new tab in the session's
 
 ![Two agents outside cabostty are listed under “Agents”: one in the background and one in another terminal. The background one needs an answer. A click opens it in a new tab with claude attach, and its icon becomes the dot of an agent in a pane.](media/other-agents.en.webp)
 
+When an agent starts to need your answer, cabostty shows a macOS notification with the name the agent has in the list. It shows nothing of the conversation. Click it to bring cabostty to the front and go to the agent's pane, or to open the background session.
+
+- There is no notification while you are looking at the agent, which means that cabostty is the front app and the agent's pane is the active one. Agents in another terminal, and those that were already waiting when cabostty started, are left out too.
+- The notification disappears when the agent no longer needs an answer or has exited.
+- macOS asks whether cabostty may send notifications when the first one is due. If you refused, you can allow them later in System Settings → Notifications → cabostty.
+- To turn the notifications off, uncheck **Notify when an agent needs your answer** in the settings, or set `notify = false` under `[claude]`.
+
 To find all this, cabostty reads the arguments, working directory, terminal and start time of processes, and the files in `~/.claude/sessions` (or in `sessions` under `CLAUDE_CONFIG_DIR`). It uses the IDs, name, directory, kind, status and start time of each session, and only reads these files.
 
 Some keys behave differently to suit Claude Code:
@@ -242,7 +249,7 @@ To resume a session, cabostty types `claude --resume` with the session's ID into
 
 State is saved about every 0.7 seconds while cabostty runs, and when it quits, to `~/Library/Application Support/cabostty/state.json`. If that file is broken, cabostty shows an error, starts with a new tab and keeps the file as `state.json.broken`. If it cannot be read at all, for example because of its permissions, cabostty leaves it as it is and saves nothing until the next launch.
 
-You can run several copies of cabostty at once, but only the first one restores and saves tabs, and only that one updates itself. The others start with a single tab and forget their windows when they quit.
+You can run several copies of cabostty at once, but only the first one restores and saves tabs, and only that one updates itself and notifies you about background sessions. The others start with a single tab and forget their windows when they quit.
 
 ## Settings
 
@@ -252,7 +259,7 @@ The settings have three pages:
 
 - **Appearance**: font, font size, line height, padding, sidebar width and background transparency (0% is opaque; the file stores it as `background_opacity`). The font applies to the terminal and to the rest of the main window, such as the sidebar, the title bar and the row of tabs. The font size and line height apply only to the terminal. The settings window always keeps its own font. The font list shows the monospaced fonts installed on your Mac.
 - **Colors**: pick one of the themes, or open **Customize colors** to set each color, including the 16 ANSI colors. The themes are [Catppuccin Mocha](https://catppuccin.com/) (the default), Tokyo Night, Dracula, Nord, Gruvbox Dark, One Dark, Solarized Dark, Solarized Light and Catppuccin Latte.
-- **General**: the language (English or Japanese), whether to resume Claude Code sessions, the current version and the switch for automatic updates.
+- **General**: the language (English or Japanese), whether to resume Claude Code sessions, whether to notify you when an agent needs your answer, the current version and the switch for automatic updates.
 
 ![⌘, opens the settings over the terminal. Clicking a theme on the Colors page changes the colors of the terminal and of the settings at once.](media/theme.en.webp)
 
@@ -269,6 +276,7 @@ You can edit it by hand. cabostty checks it about every 0.7 seconds and applies 
 | `[general]` `language` | `"en"` | `"en"` or `"ja"` (Japanese) |
 | `[update]` `auto` | `true` | `true` or `false`. Takes effect the next time cabostty starts |
 | `[claude]` `resume` | `true` | `true` or `false`. Whether to resume Claude Code sessions when restoring tabs |
+| `[claude]` `notify` | `true` | `true` or `false`. Whether to show a notification when an agent starts to need your answer |
 | `[font]` `family` | `"Menlo"` | Any installed font family. Use a monospaced one. Applies to the whole main window |
 | `[font]` `size` | `13.0` | 8 to 32. Applies only to the terminal |
 | `[font]` `line_height` | `1.0` | 0.8 to 2.0. Values above 1.0 leave gaps in vertical box-drawing lines |
@@ -321,5 +329,6 @@ To turn automatic updates off, uncheck the switch on the **General** page, or se
 | Tabs were not restored | Another copy of cabostty may be holding them. Quit the other copies. If the state file was broken, it is kept as `state.json.broken`. If the error says that it could not be read, fix its permissions and restart cabostty |
 | A Claude Code session was not resumed | Run `claude --resume` in the pane and pick it from the list. Sessions that ran in cabostty 0.1.5 or earlier were not recorded |
 | A Claude Code pane does not show as an agent | cabostty looks at the terminal's foreground process. A `claude` started through another wrapper may not be recognized. Then it is not listed under "Agents" either |
+| No notifications appear | Allow them in System Settings → Notifications → cabostty, and check that no Focus hides them. If cabostty is not listed there, move `cabostty.app` to Applications and open it again. A copy started with `cargo run` shows none |
 
 Error messages appear above the terminal. Click one to dismiss it. Errors about the configuration file or the font stay until you fix the cause.

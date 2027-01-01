@@ -12,6 +12,8 @@
 [claude]
 # Resume Claude Code sessions when cabostty restores tabs.
 #resume = true
+# Show a macOS notification when an agent starts to need your answer.
+#notify = true
 
 [font]
 # Any installed font family, for the whole main window. Use a monospaced one.

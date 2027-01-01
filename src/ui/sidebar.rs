@@ -436,7 +436,7 @@ impl<'a> Sidebar<'a> {
         }
         let (dot, status) = status_look(pane.status, self.colors);
         let detail = [status, &pane.title].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-        let name = RichText::new(pane.own_name().unwrap_or(tab.label()));
+        let name = RichText::new(tab.agent_name(pane));
         let (mark, detail) = (Some((Mark::Dot, dot)), Some((detail.as_str(), self.colors.muted)));
         let active = self.model.active_term() == Some(pane.id);
         let r = row(ui, None, active, mark, name, detail, Sense::click()).on_hover_text(t!("sidebar.rename_agent"));
