@@ -1,8 +1,9 @@
 //! The row of tabs above the panes: those next to the active tab in its section.
 
-use eframe::egui::{self, FontSelection, Id, Rect, RichText, Sense, Stroke, TextWrapMode, Ui, WidgetText, pos2, vec2};
+use eframe::egui::{self, FontSelection, Id, Rect, RichText, Sense, TextWrapMode, Ui, WidgetText, pos2, vec2};
 
-use super::sidebar::{ignore_moved_clicks, paint_cross};
+use super::icons::Icon;
+use super::sidebar::ignore_moved_clicks;
 use crate::app::command::{Command, Destination, Target};
 use crate::i18n::t;
 use crate::model::{Model, Status, Tab, TabId};
@@ -150,10 +151,7 @@ impl TabBar<'_> {
         if active || hovered || armed {
             let button = Rect::from_center_size(rect.right_center() - vec2(12.0, 0.0), egui::Vec2::splat(16.0));
             let close = ui.interact(button, Id::unique(("tab bar close", tab.id)), Sense::click());
-            if close.hovered() {
-                ui.painter().rect_filled(button, 4.0, colors.foreground.gamma_multiply(0.15));
-            }
-            paint_cross(ui.painter(), button.center(), armed, close.hovered(), colors);
+            Icon::Close.paint_button(ui, &close, armed, colors);
             if close.on_hover_text(t!("sidebar.close_tab")).clicked() {
                 return Some(Command::CloseTab(tab.id));
             }
@@ -166,13 +164,7 @@ impl TabBar<'_> {
     fn plus(&self, ui: &Ui, rect: Rect) -> bool {
         let button = Rect::from_center_size(rect.center(), egui::Vec2::splat(20.0));
         let response = ui.interact(button, Id::unique("tab bar plus"), Sense::click());
-        let color = if response.hovered() { self.colors.foreground } else { self.colors.muted };
-        if response.hovered() {
-            ui.painter().rect_filled(button, 4.0, self.colors.foreground.gamma_multiply(0.15));
-        }
-        let (center, stroke) = (button.center(), Stroke::new(1.3, color));
-        ui.painter().line_segment([center - vec2(4.5, 0.0), center + vec2(4.5, 0.0)], stroke);
-        ui.painter().line_segment([center - vec2(0.0, 4.5), center + vec2(0.0, 4.5)], stroke);
+        Icon::Plus.paint_button(ui, &response, false, self.colors);
         response.on_hover_text(t!("sidebar.new_terminal")).clicked()
     }
 }

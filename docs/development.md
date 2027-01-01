@@ -23,13 +23,14 @@ cabostty supports macOS only: process detection and font paths depend on it.
 - `src/i18n.rs`: text in the user's language, from `locales/*.toml`
 - `src/themes.rs`: color themes offered in the settings
 - `src/style.rs`: reads and edits the configuration file; `src/config.toml` is the template written on first use
-- `src/terminal/`: fonts of the main and settings windows (`fonts.rs`), and colors of the terminal (`colors.rs`)
+- `src/terminal/`: fonts of the main and settings windows, and of the icons (`fonts.rs`), and colors of the terminal (`colors.rs`)
 - `src/terminal/session.rs`: PTY and terminal emulation (`alacritty_terminal`); one `Session` per shell
 - `src/terminal/view.rs`: `TermView`; its `show` runs `keyboard.rs` (keys and IME), `mouse.rs` and `paint.rs` in order
 - `src/terminal/link.rs`: finds URLs and OSC 8 links in the terminal
 - `src/terminal/input.rs`: converts keys and pasted text to bytes
 - `src/ui/panes.rs`: panes side by side and their dividers; draws the terminals and returns commands
 - `src/ui/directory_menu.rs`: menu of the last chosen directories; takes all key input while it shows, and returns commands
+- `src/ui/icons.rs`: icons of the main window, as glyphs of `assets/icons.ttf`
 - `src/ui/notices.rs`: messages above the panes; returns commands
 - `src/ui/settings.rs`: settings window
 - `src/ui/sidebar.rs`: sidebar and renaming; returns commands instead of changing the app
@@ -46,7 +47,15 @@ cabostty supports macOS only: process detection and font paths depend on it.
 `scripts/licenses.py` collects the licenses of all libraries into the app. If it fails after a dependency
 change, see [licenses/README.md](../licenses/README.md).
 
-The icon is `assets/icon.svg`. After editing it, run `scripts/icon.sh` and commit the generated files.
+The icon of the app is `assets/icon.svg`. After editing it, run `scripts/icon.sh` and commit the generated files.
+
+## Icons in the window
+
+All icons in the main window, apart from the dots, come from [Lucide](https://lucide.dev). `assets/icons.ttf` is its font with only the icons in use, so it is independent of the configured font. To add one:
+
+1. Add its name to `ICONS` in `scripts/icons.py`, and run the script with [uv](https://docs.astral.sh/uv/): `mise exec uv -- uv run scripts/icons.py`. It writes the font and the license of Lucide, and prints the code points.
+2. Add the icon with its code point to `Icon` in `src/ui/icons.rs`, and to the test there.
+3. Draw it with `Icon::paint`, or `Icon::paint_button` for a button.
 
 ## How Claude Code is detected
 

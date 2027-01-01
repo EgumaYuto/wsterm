@@ -30,7 +30,7 @@ With nothing to restore, cabostty opens one tab in `~/.cabostty/ws`, creating th
 | To | Do |
 |---|---|
 | Open a terminal in a new tab | ⌘T, the `+` after the last tab above the terminal, or the `+` button at the top of the sidebar |
-| Choose a directory and open it in a new tab | ⌘O, or the 📂 button at the top of the sidebar |
+| Choose a directory and open it in a new tab | ⌘O, or the open folder at the top of the sidebar |
 | Open a terminal in a new tab of a section | Point at the section in the sidebar and click `+` |
 | Open a background session of Claude Code | Click it under "Agents" in the sidebar |
 | Split the current pane and open a terminal on its right | ⌘D |
@@ -43,7 +43,7 @@ With nothing to restore, cabostty opens one tab in `~/.cabostty/ws`, creating th
 
 ### The last chosen directories
 
-cabostty remembers the last 5 directories you chose with ⌘O or 📂. From then on, both show a menu with them, the last one first. Each entry shows the name of the directory and its path. Directories you reach with `cd` are not added.
+cabostty remembers the last 5 directories you chose with ⌘O or the open folder at the top of the sidebar. From then on, both show a menu with them, the last one first. Each entry shows the name of the directory and its path. Directories you reach with `cd` are not added.
 
 | To | Do |
 |---|---|
@@ -52,9 +52,9 @@ cabostty remembers the last 5 directories you chose with ⌘O or 📂. From then
 | Forget the directories | **Clear the list** |
 | Close the menu | Esc, or click elsewhere |
 
-The first entry is selected at the start, so ⌘O and Enter open the last directory again. Directories that do not exist at the moment, such as those on a disk that is not connected, are left out until they are back. With nothing to show, ⌘O and 📂 open the dialog directly.
+The first entry is selected at the start, so ⌘O and Enter open the last directory again. Directories that do not exist at the moment, such as those on a disk that is not connected, are left out until they are back. With nothing to show, ⌘O and the open folder show the dialog directly.
 
-![⌘O shows a menu with four directories. ↓ and Enter open the second one in a new tab. A click on 📂 shows the menu again, with that directory at the top, and a click opens another one.](media/directories.en.webp)
+![⌘O shows a menu with four directories. ↓ and Enter open the second one in a new tab. A click on the open folder shows the menu again, with that directory at the top, and a click opens another one.](media/directories.en.webp)
 
 ### The row of tabs
 
@@ -242,7 +242,7 @@ When you quit and open cabostty again, it restores:
 - each pane's working directory (if a directory no longer exists, its closest existing parent)
 - the font size set with ⌘+ / ⌘-
 - whether the list of agents is collapsed
-- the last directories you chose with ⌘O or 📂
+- the last directories you chose with ⌘O or the open folder
 - the Claude Code sessions that were running, each in its own pane
 
 The shells themselves start fresh. Screen contents and scrollback are not kept.

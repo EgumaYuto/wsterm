@@ -20,6 +20,7 @@ use super::tests::{CMD, Home, Outside, key_event, release, text_in};
 use super::{App, POLL, Paths};
 use crate::i18n::{Language, t};
 use crate::model::{Item, Status};
+use crate::ui::icons::Icon;
 use crate::ui::settings;
 
 /// Width of the sidebar and height of the title bar in points.
@@ -141,7 +142,7 @@ fn directories(clip: &mut Clip, _: Language) {
     clip.run(vec![release(Modifiers::NONE, Key::Enter), key_event(Modifiers::NONE, Key::Enter)]);
     clip.settle("the shell starts", |app| app.model.tabs.len() == 2 && active_text(app).contains("api"));
     clip.pause(1.2);
-    let button = clip.find("📂").center();
+    let button = clip.icon(Icon::FolderOpen);
     clip.click(button);
     clip.pause(0.6);
     let entry = clip.find("~/work/site/docs").center();
@@ -159,8 +160,7 @@ fn sections(clip: &mut Clip, language: Language) {
     std::fs::create_dir_all(clip.home.0.join("my-app")).unwrap();
 
     clip.pause(0.5);
-    // The button is left of this one.
-    let button = clip.find("📂").center() - vec2(26.0, 0.0);
+    let button = clip.icon(Icon::FolderPlus);
     clip.click(button);
     clip.type_name(work);
     clip.click_section_button(work, 2);
@@ -595,7 +595,7 @@ impl Clip {
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let ctx = egui::Context::default();
-        // eframe adds this in the real app. Without it, 📂 is missing.
+        // eframe adds this in the real app. Without it, characters that no other font has are missing.
         let fonts = SystemFontProvider::new().with_locale(Some(language.code()));
         ctx.add_font_provider(Arc::new(fonts));
         let settings = Rc::default();
@@ -862,6 +862,10 @@ impl Clip {
         };
         // The top one is last.
         self.shapes.iter().rev().find_map(find).unwrap_or_else(|| panic!("{text} is not visible"))
+    }
+
+    fn icon(&self, icon: Icon) -> Pos2 {
+        self.find(&icon.glyph().to_string()).center()
     }
 
     /// Middle of the first row in the sidebar with this name.

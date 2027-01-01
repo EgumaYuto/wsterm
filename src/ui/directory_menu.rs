@@ -119,7 +119,7 @@ impl DirectoryMenu {
             ui.memory_mut(|m| m.set_focus_lock_filter(behind.id, filter));
 
             let chosen = self.menu(ui, window, home, colors);
-            // The second click of a double click on 📂 must not close what the first one opened.
+            // The second click of a double click on the button must not close what the first one opened.
             let clicked = behind.clicked() && !behind.double_clicked() && !behind.triple_clicked();
             let elsewhere = clicked || behind.secondary_clicked() || behind.drag_stopped();
             chosen.map(|index| self.command(index)).or(elsewhere.then_some(Command::CloseMenu))
@@ -176,7 +176,7 @@ impl DirectoryMenu {
                         }
                     }
                     let response = self.paint(ui, rect.shrink2(vec2(8.0, 4.0)), index, response, home, &fonts, colors);
-                    // In a small window, the menu can cover 📂 and then gets the second click of a double click.
+                    // In a small window, the menu can cover the button and then gets the second click of a double click.
                     if response.clicked() && !response.double_clicked() && !response.triple_clicked() {
                         clicked = Some(index);
                     }
