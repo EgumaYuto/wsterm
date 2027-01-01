@@ -15,6 +15,7 @@ cabostty supports macOS only: process detection and font paths depend on it.
 ## Source layout
 
 - `src/model.rs`: section, tab and agent rules, independent of the UI and PTY
+- `src/args.rs`: arguments of Claude Code to repeat when resuming a session, and quoting for the shell
 - `src/process.rs`: detects Claude Code and the working directory from the foreground process
 - `src/state.rs`: saves and restores tabs and sections
 - `src/update.rs`: downloads, verifies and installs new releases
@@ -52,6 +53,8 @@ The icon is `assets/icon.svg`. After editing it, run `scripts/icon.sh` and commi
 cabostty reads the arguments of the PTY's foreground process group (`tcgetpgrp`). It does not use hooks or change any Claude Code settings.
 
 To resume sessions, it reads the session ID from `~/.claude/sessions/<pid>.json`. That file is not a documented interface, so treat every field as optional: if it changes, sessions are no longer resumed, the status and the agents outside cabostty are missing or incomplete in the list, and nothing else breaks.
+
+`src/args.rs` decides which arguments are saved and repeated. They can contain secrets, so everything outside its fixed list is only recorded as `"args": "other"` in `state.json`, and the session is not resumed. Before adding an argument to the list, check with `claude --help` how it takes its values, and that repeating it grants nothing by itself. Arguments are read once per process, when its session is first known, because relative paths depend on the directory it started in.
 
 Agents outside cabostty come from all files in that directory. A file counts only if its process is Claude Code and did not start after the session. Processes in the terminals of our panes are left out. `claude attach` and `claude agents` have no session file: the session they show is found by the ID or name in the arguments, or by the terminal title, which is the name of the session opened from `claude agents`.
 

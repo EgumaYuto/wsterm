@@ -5,6 +5,7 @@ use eframe::egui::{Sense, Ui};
 use super::title_bar::{UpdateButton, update_button};
 use crate::app::command::{Command, Target};
 use crate::i18n::t;
+use crate::model::Unresumed;
 use crate::style::Colors;
 
 /// Draws what the user should know now, if anything.
@@ -48,4 +49,10 @@ impl Notices<'_> {
         }
         commands
     }
+}
+
+/// Draws above one terminal that its session was not resumed. Returns whether the user clicked it.
+pub fn unresumed(ui: &mut Ui, unresumed: &Unresumed) -> bool {
+    let text = t!("notice.not_resumed", command = unresumed.command);
+    ui.colored_label(ui.visuals().error_fg_color, text).interact(Sense::click()).clicked()
 }

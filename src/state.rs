@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::model::{Model, SectionId};
+use crate::args::Args;
+use crate::model::{Model, Pane, SectionId};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -63,8 +64,29 @@ pub struct SavedPane {
     pub agent_name: Option<String>,
     /// Claude Code session to resume.
     pub session: Option<String>,
+    /// How that Claude Code was started. Missing until 0.5.0, and if no arguments matter.
+    #[serde(skip_serializing_if = "Args::is_empty")]
+    pub args: Args,
     #[serde(default = "full_width")]
     pub width: f32,
+}
+
+impl SavedPane {
+    fn capture(pane: &Pane) -> Self {
+        let (session, args) = match (&pane.session, &pane.unresumed) {
+            (Some(session), _) => (Some(session), pane.args.clone()),
+            // So that the user also sees after another restart that it was not resumed.
+            (None, Some(unresumed)) => (Some(&unresumed.session), Args::Other),
+            (None, None) => (None, Args::default()),
+        };
+        Self {
+            cwd: pane.cwd.clone(),
+            agent_name: pane.agent_name.clone(),
+            session: session.cloned(),
+            args,
+            width: pane.width,
+        }
+    }
 }
 
 fn full_width() -> f32 {
@@ -81,16 +103,7 @@ impl State {
         });
         let tabs = model.tabs.iter().map(|tab| SavedTab {
             name: tab.name.clone(),
-            panes: tab
-                .panes
-                .iter()
-                .map(|t| SavedPane {
-                    cwd: t.cwd.clone(),
-                    agent_name: t.agent_name.clone(),
-                    session: t.session.clone(),
-                    width: t.width,
-                })
-                .collect(),
+            panes: tab.panes.iter().map(SavedPane::capture).collect(),
             active: tab.active,
             section: index(tab.section),
         });
@@ -254,6 +267,7 @@ mod tests {
             cwd: cwd.map(PathBuf::from),
             agent_name: agent.map(str::to_owned),
             session: session.map(str::to_owned),
+            args: Args::default(),
             width,
         };
         let split = vec![pane(Some("/a"), Some("helper"), Some("s1"), 0.25), pane(Some("/b"), None, None, 0.75)];

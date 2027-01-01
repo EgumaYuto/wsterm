@@ -4,6 +4,7 @@ use std::ffi::{CStr, c_void};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::args::{self, Args};
 use crate::model::{Attached, OtherAgent, Place, Status};
 
 /// Returns the executable path followed by argv.
@@ -57,6 +58,13 @@ pub fn is_claude(cmd: &[String]) -> bool {
     // npm version: node /path/to/claude or node .../claude-code/cli.js
     cmd.first().is_some_and(|e| matches!(base(e), "node" | "bun"))
         && (is(2) || cmd.get(2).is_some_and(|a| a.contains("/claude-code/")))
+}
+
+/// How a Claude Code with this `argv`, as returned by `argv`, was started.
+pub fn claude_args(argv: &[String], cwd: Option<&Path>) -> Args {
+    // The program name, and the script if Node.js runs it.
+    let skip = if argv.first().is_some_and(|e| matches!(base(e), "node" | "bun")) { 3 } else { 2 };
+    Args::read(argv.get(skip..).unwrap_or_default(), cwd)
 }
 
 /// Where Claude Code keeps its files.
@@ -204,8 +212,8 @@ pub fn attach_command(job: &str) -> Option<String> {
     is_job_id(job).then(|| format!("claude attach {job}"))
 }
 
-/// Shell command that reopens a session.
-pub fn resume_command_in(claude_dir: &Path, id: &str) -> Option<String> {
+/// Shell command that reopens a session, with these arguments of `Args::Repeat`.
+pub fn resume_command_in(claude_dir: &Path, id: &str, args: &[String]) -> Option<String> {
     if !is_session_id(id) {
         return None;
     }
@@ -213,7 +221,8 @@ pub fn resume_command_in(claude_dir: &Path, id: &str) -> Option<String> {
     let file = format!("{id}.jsonl");
     let mut projects = fs::read_dir(claude_dir.join("projects")).into_iter().flatten().flatten();
     let has_messages = projects.any(|dir| dir.path().join(&file).is_file());
-    Some(if has_messages { format!("claude --resume {id}") } else { "claude".into() })
+    let command = if has_messages { format!("claude --resume {id}") } else { "claude".into() };
+    Some(args.iter().fold(command, |command, arg| command + " " + &args::quote(arg)))
 }
 
 /// Facts about a process that do not change while it runs.
@@ -304,6 +313,18 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_arguments_of_claude() {
+        let opus = Args::Repeat(vec!["--model=opus".into()]);
+        for start in ["/opt/claude claude", "/opt/claude/versions/2.1.0 claude", "/usr/bin/node node /opt/claude"] {
+            assert_eq!(claude_args(&cmd(&format!("{start} --model opus")), None), opus, "{start}");
+            assert!(claude_args(&cmd(start), None).is_empty(), "{start}");
+        }
+        // After Node.js replaced them with the title of the process.
+        assert!(claude_args(&cmd("/usr/bin/node claude "), None).is_empty());
+        assert_eq!(claude_args(&cmd("/usr/bin/node claude  "), None), Args::Other);
+    }
+
+    #[test]
     fn finds_and_resumes_sessions() {
         let dir = std::env::temp_dir().join(format!("cabostty-claude-{}", std::process::id()));
         fs::create_dir_all(dir.join("sessions")).unwrap();
@@ -315,10 +336,15 @@ mod tests {
         assert_eq!(session_in(&dir, 8), None);
         assert_eq!(session_in(&dir, 9), None);
 
-        assert_eq!(resume_command_in(&dir, id).as_deref(), Some("claude"));
+        assert_eq!(resume_command_in(&dir, id, &[]).as_deref(), Some("claude"));
         fs::write(dir.join(format!("projects/-tmp/{id}.jsonl")), "{}").unwrap();
-        assert_eq!(resume_command_in(&dir, id).unwrap(), format!("claude --resume {id}"));
-        assert_eq!(resume_command_in(&dir, "$(date)"), None);
+        assert_eq!(resume_command_in(&dir, id, &[]).unwrap(), format!("claude --resume {id}"));
+        let args = ["--model=opus".into(), "--add-dir=/a b".into()];
+        assert_eq!(
+            resume_command_in(&dir, id, &args).unwrap(),
+            format!("claude --resume {id} --model=opus '--add-dir=/a b'")
+        );
+        assert_eq!(resume_command_in(&dir, "$(date)", &[]), None);
         fs::remove_dir_all(dir).unwrap();
     }
 

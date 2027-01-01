@@ -43,6 +43,7 @@ clear = "Clear the list"
 [notice]
 close_running = "Claude Code is running. Press ⌘W again to close it."
 close_tab = "Claude Code is running in this tab. Click × again to close it."
+not_resumed = "This Claude Code session was not resumed, because it was started with arguments that cabostty does not repeat, or that name a missing file or directory. To resume it, run this with your arguments: {command} (Click to copy the command and close this message.)"
 
 [agent]
 working = "Working"

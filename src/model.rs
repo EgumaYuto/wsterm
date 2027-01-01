@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::args::Args;
+
 pub type TermId = u64;
 pub type TabId = u64;
 pub type SectionId = u64;
@@ -49,6 +51,14 @@ pub struct Attached {
     pub name: Option<String>,
 }
 
+/// A session that was not resumed because of the arguments of its Claude Code.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unresumed {
+    pub session: String,
+    /// What the user can type to reopen it.
+    pub command: String,
+}
+
 /// One terminal. The panes of a tab are shown side by side.
 #[derive(Debug, Clone)]
 pub struct Pane {
@@ -63,6 +73,12 @@ pub struct Pane {
     pub cwd: Option<PathBuf>,
     /// Claude Code session running in this pane.
     pub session: Option<String>,
+    /// How the Claude Code of `session` was started.
+    pub args: Args,
+    /// Process that `args` come from. None if they were restored.
+    pub args_pid: Option<i32>,
+    /// Set from a start that did not resume the session, until the user dismisses it or runs Claude Code.
+    pub unresumed: Option<Unresumed>,
     /// Background session shown in this pane, or about to be while `resuming` is set.
     pub attached: Option<Attached>,
     /// None if Claude Code is not running or does not tell.
@@ -82,6 +98,9 @@ impl Pane {
             title: String::new(),
             cwd: None,
             session: None,
+            args: Args::default(),
+            args_pid: None,
+            unresumed: None,
             attached: None,
             status: None,
             resuming: None,
@@ -98,9 +117,13 @@ impl Pane {
             // An attached one must not be resumed, because it still runs.
             self.session = if attached.is_some() { None } else { session.or(self.session.take()) };
             self.attached = attached;
+            if self.session.is_some() || self.attached.is_some() {
+                self.unresumed = None;
+            }
         } else if self.resuming.is_none_or(|at| at.elapsed() > RESUME_TIMEOUT) {
             self.resuming = None;
             self.session = None;
+            self.args_pid = None;
             self.attached = None;
         }
     }

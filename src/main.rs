@@ -1,4 +1,5 @@
 mod app;
+mod args;
 mod i18n;
 mod model;
 mod notify;
