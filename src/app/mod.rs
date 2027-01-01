@@ -1665,6 +1665,71 @@ mod tests {
         assert_eq!(h.ids(), [[1]]);
     }
 
+    impl Harness {
+        /// Clicks × of a tab three times without a pause, and draws what moves under the pointer in between.
+        fn triple_click_close(&mut self, label: &str) {
+            self.click_close(label);
+            for _ in 0..2 {
+                self.frame(vec![]);
+                let pos = self.ctx.input(|i| i.pointer.latest_pos()).unwrap();
+                self.click_again(pos);
+            }
+            self.frame(vec![]);
+        }
+    }
+
+    #[test]
+    fn a_triple_click_in_the_sidebar_closes_only_one_tab() {
+        let mut h = with_bar("sidebar-triple", 5);
+        h.triple_click_close("a");
+        assert_eq!(h.tree(), ["work", " sub", "  1", "  2", " 4", " 5", "6"], "above another tab");
+        // Clicks on different rows need no wait.
+        for name in ["c", "b"] {
+            let pos = h.row(name);
+            h.frame(vec![Event::PointerMoved(pos)]);
+            h.click_again(pos2(h.sidebar_right() - 12.0, pos.y));
+        }
+        assert_eq!(h.tree(), ["work", " sub", "  1", "  2", "6"]);
+    }
+
+    #[test]
+    fn a_triple_click_on_a_tab_spares_the_section_that_moves_up() {
+        let mut h = start_with(
+            "sidebar-triple-section",
+            r#"{"workspaces":[{"name":"a","tabs":[{}],"section":0},{"name":"b","tabs":[{}],"section":1}],
+                "sections":[{"name":"one"},{"name":"two"}],"active":1}"#,
+        );
+        let a = h.row("a");
+        h.triple_click_close("a");
+        assert!((h.row("two").y - a.y).abs() < 4.0, "the section moved under the pointer");
+        assert_eq!(h.tree(), ["one", "two", " 2"]);
+        assert!(!h.app.model.sections[1].collapsed && h.app.rename.is_none());
+    }
+
+    #[test]
+    fn a_triple_click_on_a_split_tab_spares_the_panes_that_move_up() {
+        let mut h = Harness::with_panes("sidebar-triple-panes");
+        h.app.model.focus(6);
+        h.triple_click_close("t1");
+        assert_eq!(h.ids(), [vec![4, 5], vec![6]]);
+        assert_eq!(h.app.model.active_term(), Some(6), "the focus stays");
+    }
+
+    #[test]
+    fn a_fast_double_click_closes_a_tab_with_an_agent_and_no_other() {
+        let mut h = with_bar("sidebar-triple-agent", 2);
+        h.run_claude();
+        h.click_close("a");
+        assert_eq!(h.app.close_armed(), Some(Target::Tab(h.app.model.tabs[2].id)));
+        let pos = h.ctx.input(|i| i.pointer.latest_pos()).unwrap();
+        h.click_again(pos);
+        let rest = ["work", " sub", "  1", "  2", " 4", " 5", "6"];
+        assert_eq!(h.tree(), rest, "the second click confirms");
+        h.frame(vec![]);
+        h.click_again(pos);
+        assert_eq!(h.tree(), rest, "the third click hits b");
+    }
+
     #[test]
     fn closing_a_tab_with_a_running_agent_takes_two_tries() {
         let mut h = Harness::new("agent-tab");

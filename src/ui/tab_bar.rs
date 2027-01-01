@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, FontSelection, Id, Rect, RichText, Sense, Stroke, TextWrapMode, Ui, WidgetText, pos2, vec2};
 
-use super::sidebar::paint_cross;
+use super::sidebar::{ignore_moved_clicks, paint_cross};
 use crate::app::command::{Command, Destination, Target};
 use crate::i18n::t;
 use crate::model::{Model, Status, Tab, TabId};
@@ -28,8 +28,6 @@ struct Memory {
     layout: Option<Layout>,
     /// How far the row is scrolled.
     offset: f32,
-    /// The tab whose × got the last click, if that click hit one.
-    close_clicked: Option<TabId>,
 }
 
 /// Where the active tab is, apart from scrolling.
@@ -119,20 +117,10 @@ impl TabBar<'_> {
         if self.plus(ui, plus) {
             clicked = Some(Command::Open(Destination::WithActive));
         }
-        let command = clicked.filter(|command| {
-            let close = if let Command::CloseTab(id) = command { Some(*id) } else { None };
-            // A click can move the tabs. The second click of a double click must then not hit another one.
-            let gone = memory.close_clicked.is_some_and(|id| self.model.tab(id).is_none());
-            let again = ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary))
-                || ui.input(|i| i.pointer.button_triple_clicked(egui::PointerButton::Primary));
-            if again && (gone || (close.is_some() && close != memory.close_clicked)) {
-                return false;
-            }
-            memory.close_clicked = close;
-            true
-        });
         ui.data_mut(|d| d.insert_temp(memory_id, memory));
-        command.into_iter().collect()
+        let mut commands = clicked.into_iter().collect();
+        ignore_moved_clicks(ui, Id::unique("tab bar clicks"), self.model, &mut commands);
+        commands
     }
 
     /// Draws a tab and returns what a click on it does.
