@@ -395,6 +395,12 @@ impl Model {
         self.tabs.get(self.active)?.section
     }
 
+    /// The tabs directly in the section of the active tab, or outside any if it is in none, with their indexes.
+    pub fn tabs_beside_active(&self) -> Vec<(usize, &Tab)> {
+        let section = self.active_section();
+        self.tabs.iter().enumerate().filter(|(_, tab)| tab.section == section).collect()
+    }
+
     /// Splits the active pane and puts the new one on its right.
     pub fn split_active(&mut self, id: TermId) {
         if let Some(tab) = self.tabs.get_mut(self.active) {
@@ -511,6 +517,25 @@ mod tests {
 
     fn ids(m: &Model) -> Vec<Vec<TermId>> {
         m.tabs.iter().map(|t| t.panes.iter().map(|p| p.id).collect()).collect()
+    }
+
+    #[test]
+    fn lists_the_tabs_beside_the_active_one() {
+        let mut m = Model::default();
+        assert!(m.tabs_beside_active().is_empty());
+        let outer = m.add_section(None, "outer");
+        let inner = m.add_section(Some(outer), "inner");
+        for (id, section) in [(1, None), (2, Some(outer)), (3, Some(inner)), (4, Some(outer)), (5, None)] {
+            m.open_in_new_tab(id, "", section);
+        }
+        assert_eq!(ids(&m), [[3], [2], [4], [1], [5]]);
+        let mut beside = |id| {
+            m.focus(id);
+            m.tabs_beside_active().into_iter().map(|(i, tab)| (i, tab.panes[0].id)).collect::<Vec<_>>()
+        };
+        assert_eq!(beside(3), [(0, 3)]);
+        assert_eq!(beside(4), [(1, 2), (2, 4)]);
+        assert_eq!(beside(1), [(3, 1), (4, 5)]);
     }
 
     #[test]
